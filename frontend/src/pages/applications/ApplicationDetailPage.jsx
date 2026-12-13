@@ -225,10 +225,10 @@ export default function ApplicationDetailPage() {
               type="button"
               onClick={handleAcceptAndSubmit}
               disabled={saving}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold shadow-xs transition-colors cursor-pointer disabled:opacity-50"
               title="Click to accept all pre-filled fields and submit application"
             >
-              <Check className="w-4 h-4" />
+              <Check className="w-4 h-4 text-emerald-600 shrink-0" />
               <span>{saving ? 'Submitting...' : 'Accept & Submit'}</span>
             </button>
           )}

@@ -305,7 +305,10 @@ async def inspect_and_prefill_opportunity_form(
     if not opp or opp.get("user_id") != user_id:
         raise NotFoundError("Opportunity not found")
 
-    target_url = opp.get("google_form_url") or opp.get("application_url")
+    raw_app_url = opp.get("application_url")
+    raw_gf_url = opp.get("google_form_url")
+    # Prefer raw application_url when inspecting so prefilled URL params aren't re-parsed awkwardly
+    target_url = raw_app_url or raw_gf_url
     if not target_url:
         return {"success": False, "message": "No application or Google Form URL found for this opportunity."}
 
@@ -318,8 +321,8 @@ async def inspect_and_prefill_opportunity_form(
     career_profile = await career_profile_repo.get_by_user_id(user_id) or {}
     real_user = await user_repo.get_by_id(user_id) or {}
     user_doc = {
-        "full_name": real_user.get("full_name") or career_profile.get("full_name") or "Anshuman Singh",
-        "email": real_user.get("email") or "anshumansingh2409@gmail.com"
+        "full_name": real_user.get("full_name") or career_profile.get("full_name") or "",
+        "email": real_user.get("email") or ""
     }
     user_resumes = await resume_repo.list_by_user(user_id)
     best_resume = user_resumes[0] if user_resumes else {}
@@ -337,26 +340,34 @@ async def inspect_and_prefill_opportunity_form(
     mapped_fields = inspect_res.get("form_fields", [])
     prefilled_url = inspect_res.get("prefilled_url") or target_url
     form_title = inspect_res.get("form_title") or opp.get("form_title")
+    form_source = inspect_res.get("form_source") or "external_portal"
+    is_google_form_link = ("docs.google.com/forms" in (prefilled_url or "").lower()) or ("forms.gle/" in (prefilled_url or "").lower())
 
     update_payload = {
-        "google_form_url": prefilled_url,
         "prefilled_url": prefilled_url,
         "form_fields": mapped_fields,
         "form_title": form_title,
+        "form_source": form_source,
         "form_status": "FORM_FILLED",
         "updated_at": datetime.now(timezone.utc).isoformat()
     }
+    if is_google_form_link:
+        update_payload["google_form_url"] = prefilled_url
+
     await opportunity_repo.update(opportunity_id, update_payload)
 
     app_id = opp.get("application_id")
     if app_id:
-        await application_repo.update(app_id, {
-            "google_form_url": prefilled_url,
+        app_update = {
             "prefilled_url": prefilled_url,
             "form_fields": mapped_fields,
             "form_title": form_title,
+            "form_source": form_source,
             "updated_at": datetime.now(timezone.utc).isoformat()
-        })
+        }
+        if is_google_form_link:
+            app_update["google_form_url"] = prefilled_url
+        await application_repo.update(app_id, app_update)
 
     await redis_manager.delete(f"cache:opps:{user_id}")
     await redis_manager.delete(f"cache:opp:{opportunity_id}")
@@ -364,6 +375,7 @@ async def inspect_and_prefill_opportunity_form(
     return {
         "success": True,
         "form_title": form_title,
+        "form_source": form_source,
         "prefilled_url": prefilled_url,
         "questions_count": len(mapped_fields),
         "form_fields": mapped_fields

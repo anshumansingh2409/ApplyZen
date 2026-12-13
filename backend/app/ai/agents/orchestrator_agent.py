@@ -196,6 +196,7 @@ class CareerOrchestratorAgent:
         mapped_fields = []
         prefilled_url = target_form_url
         form_title = f"{opp_data['company']} Application Form"
+        form_source = "external_portal"
 
         if target_form_url:
             try:
@@ -212,7 +213,8 @@ class CareerOrchestratorAgent:
                 mapped_fields = inspect_res.get("form_fields", [])
                 prefilled_url = inspect_res.get("prefilled_url") or target_form_url
                 form_title = inspect_res.get("form_title") or form_title
-                logger.info(f"[Orchestrator] Mapped {len(mapped_fields)} fields with Ground Truth. Prefilled URL generated.")
+                form_source = inspect_res.get("form_source") or "external_portal"
+                logger.info(f"[Orchestrator] Mapped {len(mapped_fields)} fields ({form_source}) with Ground Truth. Prefilled URL generated.")
             except Exception as form_err:
                 logger.error(f"[Orchestrator] Form inspection error: {form_err}. Falling back to standard mapping.")
                 mapped_fields = await form_agent.map_form_fields([], career_profile, user_doc, best_resume or {})
@@ -292,9 +294,10 @@ class CareerOrchestratorAgent:
             "company": opp_data["company"],
             "role": opp_data["role"],
             "application_url": opp_data.get("application_url"),
-            "google_form_url": prefilled_url,
+            "google_form_url": prefilled_url if (prefilled_url and ("docs.google.com/forms" in prefilled_url or "forms.gle/" in prefilled_url)) else opp_data.get("google_form_url"),
             "prefilled_url": prefilled_url,
             "form_title": form_title,
+            "form_source": form_source,
             "status": submission_status,
             "resume_used_id": res_id,
             "resume_used_name": res_name,
@@ -348,10 +351,11 @@ class CareerOrchestratorAgent:
         # Step 5: Update Opportunity with prefilled URL, application_id and current status
         await opportunity_repo.update(opp_id, {
             "application_id": app_id,
-            "google_form_url": prefilled_url,
+            "google_form_url": prefilled_url if (prefilled_url and ("docs.google.com/forms" in prefilled_url or "forms.gle/" in prefilled_url)) else opp_data.get("google_form_url"),
             "prefilled_url": prefilled_url,
             "form_fields": mapped_fields,
             "form_title": form_title,
+            "form_source": form_source,
             "form_status": "FORM_FILLED",
             "status": opp_status,
             "scheduled_submit_at": scheduled_submit_at,

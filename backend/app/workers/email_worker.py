@@ -45,13 +45,16 @@ async def poll_connected_inboxes():
 
             if active_conns:
                 for conn in active_conns:
+                    if conn.get("needs_reconnect"):
+                        continue
+
                     provider = conn.get("provider", "gmail")
                     account = conn.get("account_email", "unknown")
                     try:
                         if provider == "gmail":
-                            res = await gmail_service.sync_emails(user_id=conn["user_id"], max_results=10)
+                            res = await gmail_service.sync_emails(user_id=conn["user_id"], max_results=30)
                         elif provider == "outlook":
-                            res = await outlook_service.sync_emails(user_id=conn["user_id"], max_results=10)
+                            res = await outlook_service.sync_emails(user_id=conn["user_id"], max_results=30)
                         else:
                             continue
 
@@ -62,8 +65,8 @@ async def poll_connected_inboxes():
         except Exception as e:
             logger.error(f"[EmailWorker] Error during periodic inbox poll: {e}")
 
-        # Poll every 5 seconds for sub-minute real-time email detection and processing
-        await asyncio.sleep(5)
+        # Poll every 10 seconds for continuous real-time email detection
+        await asyncio.sleep(10)
 
 
 async def start_worker():

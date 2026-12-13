@@ -85,3 +85,88 @@ def test_non_opportunity_rejection():
     )
     assert is_opp is False
 
+    # IRCTC Cancel Ticket
+    is_opp, _ = opportunity_agent.is_career_opportunity(
+        text="Dear Customer, PNR Number 3000622092 cancelled. Internet booking refund Rs. 485.36.",
+        subject="Cancel Ticket",
+        from_addr="ticketadmin@irctc.co.in"
+    )
+    assert is_opp is False
+
+    # Figma Terms of Service update
+    is_opp, _ = opportunity_agent.is_career_opportunity(
+        text="Updates to Figma's Terms of Service for Starter and Professional plans. Visit https://figma.com/internal",
+        subject="Updates to Figma's Terms of Service",
+        from_addr="Figma <support+notifications@figma.com>"
+    )
+    assert is_opp is False
+
+    # Canva marketing promo
+    is_opp, _ = opportunity_agent.is_career_opportunity(
+        text="Meet Cora, your new creative AI assistant in Canva. Build anything you can imagine https://engage.canva.com",
+        subject="Your new creative AI assistant in Canva",
+        from_addr="Canva <marketing@engage.canva.com>"
+    )
+    assert is_opp is False
+
+    # ChatGPT SaaS promo
+    is_opp, _ = opportunity_agent.is_career_opportunity(
+        text="Access dot in ChatGPT Business plan. Start a free trial for one month up to $125 in value.",
+        subject="Meet dot, your proactive assistant",
+        from_addr="ChatGPT <noreply@email.openai.com>"
+    )
+    assert is_opp is False
+
+
+def test_real_opportunity_acceptance_with_strict_filter():
+    ok1, _ = opportunity_agent.is_career_opportunity(
+        text="India AI Open Round 1 · open till 14 Dec, 12 PM. You now have until Monday, 14 Dec, 12 PM to take the test. https://go.acciojob.com/38zCvM",
+        subject="India AI Open Round 1 · open till 14 Dec, 12 PM",
+        from_addr="India AI Open <updates@indiaaiopen.com>"
+    )
+    assert ok1 is True
+
+    ok2, _ = opportunity_agent.is_career_opportunity(
+        text="Hi, Flipkart is hiring a Data Analyst for a full-time, on-site role in Bengaluru. Apply today.",
+        subject="Flipkart is hiring Data Analyst",
+        from_addr="Aditi <info@crio.co.in>"
+    )
+    assert ok2 is True
+
+
+def test_structured_company_and_platform_tool_exclusion():
+    # Edvisery campus notice containing Google Form / whatsapp link must extract Edvisery, NOT Google
+    comp1 = opportunity_agent._extract_company(
+        text=(
+            "All report as per the schedule.\n\n"
+            "Details are as follows:\n\n"
+            "Company\n\n"
+            "Edvisery Education India Private Limited\n\n"
+            "Department\n\n"
+            "Sales & Admissions\n\n"
+            "Fill Google Form: https://docs.google.com/forms/d/e/1FAIpQLSe_dummy/viewform"
+        ),
+        source_email='"Career Planning & Development Division (CPDD)" <cpdd6@galgotiasuniversity.edu.in>',
+        subject_line="Schedule for Sales Intern"
+    )
+    assert comp1 == "Edvisery Education India Private Limited"
+
+    # Interview notice mentioning Microsoft Teams link must extract eTeam, NOT Microsoft
+    comp2 = opportunity_agent._extract_company(
+        text=(
+            "Please find below the interview details for eTeam – Associate US Recruiter.\n\n"
+            "Meeting Link: Microsoft Teams (https://teams.microsoft.com/meet/458072962342431)"
+        ),
+        source_email='"Career Planning & Development Division" <cpdd13@galgotiasuniversity.edu.in>',
+        subject_line="Interview Schedule"
+    )
+    assert comp2 == "eTeam"
+
+    # Infosys PPT + OA notice must canonicalize to Infosys
+    comp3 = opportunity_agent._extract_company(
+        text="Infosys Online Assessment and Pre Placement Talk Schedule - mandatory.",
+        source_email="Superset <notifications@joinsuperset.com>",
+        subject_line="Infosys Online Assessment and Pre Placement Talk Schedule"
+    )
+    assert comp3 == "Infosys"
+

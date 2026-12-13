@@ -35,6 +35,48 @@ class AppPasswordPayload(BaseModel):
     app_password: str
 
 
+def _eval_conn_health(conn: Optional[dict]) -> Dict[str, Any]:
+    if not conn:
+        return {
+            "connected": False,
+            "needs_reconnect": False,
+            "auth_error": None,
+            "account_email": None,
+            "account_name": None,
+            "last_synced": None,
+            "connected_at": None,
+            "auth_type": None
+        }
+
+    needs_reconnect = bool(conn.get("needs_reconnect"))
+    auth_error = conn.get("auth_error")
+
+    # Check if OAuth access token expired and there is no refresh_token to renew it
+    if not needs_reconnect and conn.get("auth_type") == "oauth" and not conn.get("refresh_token"):
+        exp_str = conn.get("token_expires_at")
+        if exp_str:
+            try:
+                exp_dt = datetime.fromisoformat(str(exp_str).replace("Z", "+00:00"))
+                if exp_dt.tzinfo is None:
+                    exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+                if datetime.now(timezone.utc) >= exp_dt:
+                    needs_reconnect = True
+                    auth_error = auth_error or "OAuth session expired. Please reconnect to resume automatic email sync."
+            except Exception:
+                pass
+
+    return {
+        "connected": not needs_reconnect,
+        "needs_reconnect": needs_reconnect,
+        "auth_error": auth_error,
+        "account_email": conn.get("account_email"),
+        "account_name": conn.get("account_name"),
+        "last_synced": conn.get("last_synced"),
+        "connected_at": conn.get("connected_at"),
+        "auth_type": conn.get("auth_type")
+    }
+
+
 @router.get("/status")
 async def get_integrations_status(current_user: dict = Depends(get_current_user)):
     """
@@ -49,7 +91,6 @@ async def get_integrations_status(current_user: dict = Depends(get_current_user)
         "is_active": True
     }).to_list(10)
 
-    # A connection is truly connected ONLY if is_active is True AND either access_token or app_password exists
     gmail_conn = next((
         c for c in conns
         if c.get("provider") == "gmail"
@@ -63,20 +104,8 @@ async def get_integrations_status(current_user: dict = Depends(get_current_user)
     ), None)
 
     return {
-        "gmail": {
-            "connected": bool(gmail_conn),
-            "account_email": gmail_conn.get("account_email") if gmail_conn else None,
-            "account_name": gmail_conn.get("account_name") if gmail_conn else None,
-            "last_synced": gmail_conn.get("last_synced") if gmail_conn else None,
-            "connected_at": gmail_conn.get("connected_at") if gmail_conn else None
-        },
-        "outlook": {
-            "connected": bool(outlook_conn),
-            "account_email": outlook_conn.get("account_email") if outlook_conn else None,
-            "account_name": outlook_conn.get("account_name") if outlook_conn else None,
-            "last_synced": outlook_conn.get("last_synced") if outlook_conn else None,
-            "connected_at": outlook_conn.get("connected_at") if outlook_conn else None
-        }
+        "gmail": _eval_conn_health(gmail_conn),
+        "outlook": _eval_conn_health(outlook_conn)
     }
 
 
@@ -101,7 +130,7 @@ async def connect_google_inbox(
         synced_count = 0
         sync_res = {}
         try:
-            sync_res = await gmail_service.sync_emails(user_id=user_id, max_results=30)
+            sync_res = await gmail_service.sync_emails(user_id=user_id, max_results=150)
             synced_count = sync_res.get("synced_count", 0)
         except Exception as sync_err:
             logger.warning(f"Initial post-connect sync warning: {sync_err}")
@@ -181,7 +210,7 @@ async def connect_gmail_app_password(
         synced_count = 0
         sync_res = {}
         try:
-            sync_res = await gmail_service.sync_emails(user_id=user_id, max_results=30)
+            sync_res = await gmail_service.sync_emails(user_id=user_id, max_results=150)
             synced_count = sync_res.get("synced_count", 0)
         except Exception as sync_err:
             logger.warning(f"Initial post-connect sync warning: {sync_err}")
@@ -267,7 +296,7 @@ async def disconnect_provider(provider: str, current_user: dict = Depends(get_cu
 @router.post("/sync")
 async def sync_inboxes(
     provider: str = Body("gmail", embed=True),
-    max_results: int = Body(20, embed=True),
+    max_results: int = Body(100, embed=True),
     current_user: dict = Depends(get_current_user)
 ):
     """

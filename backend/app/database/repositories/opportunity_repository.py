@@ -17,7 +17,7 @@ class OpportunityRepository(BaseRepository):
         # Lowercase and retain only alphanumeric characters
         return re.sub(r"[^a-z0-9]", "", text.lower())
 
-    async def list_by_user(self, user_id: str, limit: int = 200) -> List[Dict[str, Any]]:
+    async def list_by_user(self, user_id: str, limit: int = 500) -> List[Dict[str, Any]]:
         cursor = self.collection.find({"user_id": user_id}).limit(limit * 2)
         raw_items = await cursor.to_list(limit * 2)
 

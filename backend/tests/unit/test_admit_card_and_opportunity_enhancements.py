@@ -73,6 +73,65 @@ def test_numeric_deadline_parsing():
     assert "2026-12-18" in iso2
 
 
+def test_real_email_deadline_variants():
+    from datetime import datetime, timezone
+
+    # Month Day, Year format (e.g. IDFC FIRST / MyCareernet)
+    t1 = "The four-round hiring challenge is open. Registration closes: November 19, 2026 Register Now!"
+    iso1, raw1 = opportunity_agent.parse_deadline(t1)
+    assert iso1 is not None
+    assert "2026-11-19" in iso1
+    assert raw1 == "November 19, 2026"
+
+    # "Registrations continue until DD Mon YYYY" (e.g. TCS HackQuest)
+    t2 = "Eligibility: Batch of 2027. Registrations continue until 16 Nov 2026. Don't miss your chance."
+    iso2, raw2 = opportunity_agent.parse_deadline(t2)
+    assert iso2 is not None
+    assert "2026-11-16" in iso2
+    assert "16 Nov 2026" in raw2
+
+    # Relative "Applications close tomorrow" anchored to email_received_at
+    ref = datetime(2026, 11, 1, 12, 32, tzinfo=timezone.utc)
+    t3 = "Applications close tomorrow. Please complete your application and AI interview today."
+    iso3, raw3 = opportunity_agent.parse_deadline(t3, reference_dt=ref)
+    assert iso3 is not None
+    assert "2026-11-02" in iso3
+    assert "Tomorrow" in raw3
+
+    # Must NOT false-trigger on "attend on 2nd November 2026"
+    t4 = "1. Pre Placement Talk is Mandatory to attend on 2nd November 2026 - 8:30 AM for eligible students."
+    iso4, raw4 = opportunity_agent.parse_deadline(t4)
+    assert iso4 is None
+    assert raw4 is None
+
+    # HTML table pipe separator format
+    t5 = "Registration Deadline  |  25 Dec 2026, 05:30 PM"
+    iso5, raw5 = opportunity_agent.parse_deadline(t5)
+    assert iso5 is not None
+    assert "2026-12-25" in iso5
+    assert "5:30 PM" in raw5
+
+    # Hyphenated month format: "Last Date to Apply: 11-DEC-2026"
+    t6 = "Salary : 30,000 per month. Last Date to Apply: 11-DEC-2026 CTC: 12-15 LPA"
+    iso6, raw6 = opportunity_agent.parse_deadline(t6)
+    assert iso6 is not None
+    assert "2026-12-11T23:59:59" in iso6
+    assert "11 Dec 2026" in raw6
+
+    # Date-only TATA Group Campus Placement style deadline treats deadline as 12 midnight (23:59:59)
+    t_tata = "TATA Group Campus Placement. Deadline: 11 Dec 2026. Apply soon."
+    iso_tata, raw_tata = opportunity_agent.parse_deadline(t_tata)
+    assert iso_tata == "2026-12-11T23:59:59+05:30"
+    assert raw_tata == "11 Dec 2026"
+
+    # "open till 14 Dec, 12 PM" / "You now have until Monday, 14 Dec, 12 PM"
+    t7 = "India AI Open Round 1 · open till 14 Dec, 12 PM. You now have until Monday, 14 Dec, 12 PM."
+    iso7, raw7 = opportunity_agent.parse_deadline(t7, reference_dt=datetime(2026, 12, 13, 17, 11, tzinfo=timezone.utc))
+    assert iso7 is not None
+    assert "2026-12-14" in iso7
+    assert "12:00 PM" in raw7
+
+
 @pytest.mark.asyncio
 async def test_no_dummy_skills_or_fake_stipend():
     text = """

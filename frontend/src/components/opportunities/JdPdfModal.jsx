@@ -16,6 +16,7 @@ import {
   MapPin,
   Briefcase
 } from 'lucide-react';
+import { formatShortEmailDate, formatDeadlineLabel } from '../../utils/timeLeft';
 
 export default function JdPdfModal({ opportunity, isOpen, onClose, onOpenAutofill }) {
   const [zoom, setZoom] = useState(100);
@@ -29,31 +30,9 @@ export default function JdPdfModal({ opportunity, isOpen, onClose, onOpenAutofil
   const location = opportunity.location || 'Pune / Bangalore / Noida / Physical Campus';
   const workMode = opportunity.work_mode || 'Physical Campus Drive (Full-Time)';
 
-  const formattedDate = (dateStr) => {
-    if (!dateStr) return null;
-    try {
-      const d = new Date(dateStr);
-      if (isNaN(d.getTime())) return null;
-      return d.toLocaleString('en-IN', {
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: true
-      });
-    } catch {
-      return null;
-    }
-  };
+  const deadline = formatDeadlineLabel(opportunity.deadline_raw, opportunity.deadline);
 
-  const deadline = opportunity.deadline_raw
-    ? opportunity.deadline_raw
-    : opportunity.deadline
-    ? formattedDate(opportunity.deadline) || 'Not given'
-    : 'Not given';
-
-  const arrivalDate = formattedDate(opportunity.email_received_at || opportunity.email_timestamp || opportunity.created_at) || 'Recent';
+  const arrivalDate = formatShortEmailDate(opportunity.email_received_at || opportunity.email_timestamp || opportunity.created_at) || 'Recent';
   const formUrl = opportunity.prefilled_url || opportunity.google_form_url || opportunity.application_url;
   const refCode = `GU/T&P/2026/CPD-${String(opportunity.id || opportunity._id || '9241').slice(-5).toUpperCase()}`;
 

@@ -34,8 +34,8 @@ export const opportunityService = {
     return res.data;
   },
 
-  async syncEmails(provider = 'gmail') {
-    const res = await api.post('/integrations/sync', { provider });
+  async syncEmails(provider = 'gmail', maxResults = 100) {
+    const res = await api.post('/integrations/sync', { provider, max_results: maxResults });
     return res.data;
   },
 

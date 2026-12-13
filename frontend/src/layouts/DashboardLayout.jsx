@@ -133,8 +133,10 @@ export default function DashboardLayout() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Fetch real integration, notification, and profile completion telemetry
+  // Fetch real integration, notification, and profile completion telemetry + continuous background email reload
   useEffect(() => {
+    let isMounted = true;
+
     const fetchHeaderData = async () => {
       try {
         const [intRes, notifRes, profRes] = await Promise.all([
@@ -142,6 +144,8 @@ export default function DashboardLayout() {
           api.get('/notifications').catch(() => null),
           profileService.getProfile().catch(() => null)
         ]);
+
+        if (!isMounted) return;
 
         if (intRes?.data) {
           setIntegrationStatus(intRes.data);
@@ -165,13 +169,64 @@ export default function DashboardLayout() {
         } else {
           setNotifications([]);
         }
+        return intRes?.data;
       } catch (err) {
-        setNotifications([]);
+        if (isMounted) setNotifications([]);
+        return null;
       }
     };
+
+    const runAutoBackgroundSync = async () => {
+      try {
+        const st = await api.get('/integrations/status').catch(() => null);
+        if (!isMounted || !st?.data) return;
+        setIntegrationStatus(st.data);
+
+        const gmailOk = st.data?.gmail?.connected && !st.data?.gmail?.needs_reconnect;
+        const outlookOk = st.data?.outlook?.connected && !st.data?.outlook?.needs_reconnect;
+        if (!gmailOk && !outlookOk) return;
+
+        const target = gmailOk && outlookOk ? 'all' : (gmailOk ? 'gmail' : 'outlook');
+        const res = await opportunityService.syncEmails(target, 30);
+        if (!isMounted) return;
+
+        if (res?.needs_reconnect || res?.gmail?.needs_reconnect || res?.outlook?.needs_reconnect) {
+          fetchHeaderData();
+          return;
+        }
+
+        const count = res?.synced_count ?? ((res?.gmail?.synced_count || 0) + (res?.outlook?.synced_count || 0));
+        if (count > 0) {
+          window.dispatchEvent(new CustomEvent('applyzen-opportunities-updated', { detail: res }));
+          fetchHeaderData();
+          setSyncToast(`⚡ ${count} new career ${count === 1 ? 'opportunity' : 'opportunities'} synced automatically from your inbox!`);
+          setTimeout(() => {
+            if (isMounted) setSyncToast(null);
+          }, 5000);
+        }
+      } catch {
+        // Silent background sync error
+      }
+    };
+
+    const handleIntegrationChanged = () => {
+      fetchHeaderData();
+    };
+
     if (isAuthenticated) {
       fetchHeaderData();
+      runAutoBackgroundSync();
+      window.addEventListener('applyzen-integration-changed', handleIntegrationChanged);
+      const syncTimer = setInterval(runAutoBackgroundSync, 20000);
+      return () => {
+        isMounted = false;
+        window.removeEventListener('applyzen-integration-changed', handleIntegrationChanged);
+        clearInterval(syncTimer);
+      };
     }
+    return () => {
+      isMounted = false;
+    };
   }, [isAuthenticated]);
 
   if (loading) {
@@ -286,9 +341,25 @@ export default function DashboardLayout() {
                   <path fill="#EA4335" d="M24 5.457v13.909c0 .904-.732 1.636-1.636 1.636h-3.819V11.73L12 16.64l-6.545-4.91v9.273H1.636A1.636 1.636 0 0 1 0 19.366V5.457c0-2.023 2.309-3.178 3.927-1.964L12 9.545l8.073-6.052C21.69 2.28 24 3.434 24 5.457z"/>
                 </svg>
                 <span className="font-bold text-gray-800">Gmail</span>
-                <span className={`w-2 h-2 rounded-full ${integrationStatus?.gmail?.connected ? 'bg-emerald-500 animate-pulse' : 'bg-gray-300'}`}></span>
-                <span className={`hidden md:inline-block text-[10px] px-1 py-0.2 rounded font-bold ${integrationStatus?.gmail?.connected ? 'text-emerald-700 bg-emerald-50' : 'text-gray-500 bg-gray-100'}`}>
-                  {integrationStatus?.gmail?.connected ? 'Connected' : 'Connect'}
+                <span className={`w-2 h-2 rounded-full ${
+                  integrationStatus?.gmail?.needs_reconnect
+                    ? 'bg-amber-500 animate-pulse'
+                    : integrationStatus?.gmail?.connected
+                    ? 'bg-emerald-500 animate-pulse'
+                    : 'bg-gray-300'
+                }`}></span>
+                <span className={`hidden md:inline-block text-[10px] px-1 py-0.2 rounded font-bold ${
+                  integrationStatus?.gmail?.needs_reconnect
+                    ? 'text-amber-800 bg-amber-100'
+                    : integrationStatus?.gmail?.connected
+                    ? 'text-emerald-700 bg-emerald-50'
+                    : 'text-gray-500 bg-gray-100'
+                }`}>
+                  {integrationStatus?.gmail?.needs_reconnect
+                    ? 'Reconnect'
+                    : integrationStatus?.gmail?.connected
+                    ? 'Connected'
+                    : 'Connect'}
                 </span>
               </Link>
               <span className="text-gray-300">|</span>

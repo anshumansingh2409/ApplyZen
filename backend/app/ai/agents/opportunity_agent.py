@@ -24,7 +24,7 @@ class CompanyValidator:
         "internship +", "package", "stipend", "nomination", "gender", "female", "male",
         "hiring organization", "leading organization", "top company", "various companies", "it company",
         "campus", "college", "university", "galgotias", "gcet", "scse", "soe", "gimt",
-        "tpo", "t&p", "crc", "placement cell", "career services", "training & placement", "department",
+        "tpo", "t&p", "crc", "cpdd", "placement cell", "career services", "career planning", "training & placement", "department",
         "dr.", "prof.", "professor", "mr.", "mrs.", "ms.", "dean", "hod",
         "superset", "joinsuperset", "naukri", "unstop", "internshala", "hackerrank",
         "render", "vercel", "github", "supabase", "resend", "axis bank"
@@ -71,6 +71,7 @@ class CompanyValidator:
         c = re.sub(r'^(?:Online\s+Assessment|Assessment\s+Link|Registration\s+Link|Updated\s+Registeration\s+Link)\s*[-–:]*\s*', '', c, flags=re.IGNORECASE).strip()
         c = re.sub(r'^(?:fill\s+the\s+Registration\s+form|Registrations)\s*[-–:]*\s*', '', c, flags=re.IGNORECASE).strip()
         c = re.sub(r'\s+is\s+(?:hiring|planning|visiting|conducting).*$', '', c, flags=re.IGNORECASE).strip()
+        c = re.sub(r'\s+(?:online\s+assessment|pre\s*placement\s*talk(?:\s+schedule)?).*$', '', c, flags=re.IGNORECASE).strip()
         c = re.sub(r'\s*\(previously known as [^)]+\)', '', c, flags=re.IGNORECASE).strip()
         return c.strip()
 
@@ -97,6 +98,7 @@ class CompanyValidator:
             "registration link", "important advisory", "security disclosure",
             "marks submission", "dr. ravi", "axis bank", "credited to", "debited from",
             "galgotias university", "training & placement", "t&p cell", "placement cell",
+            "career planning", "development division", "cpdd",
             "rewards you could win", "isp opportunity", "pending scse", "hiring organization"
         ]
         if any(d in low for d in disqualifiers):
@@ -115,8 +117,8 @@ class CompanyValidator:
         if any(low.endswith(" " + cs) or f" {cs} " in low for cs in cls.CORPORATE_SUFFIXES):
             return True
 
-        # C) Well-formed capitalized entity name without junk words
-        if re.match(r'^[A-Z][a-zA-Z0-9&.\'\- ]+$', name):
+        # C) Well-formed capitalized (or camelCase brand like eTeam/upGrad) entity name without junk words
+        if re.match(r'^(?:[A-Z]|[a-z][A-Z])[a-zA-Z0-9&.\'\- ]+$', name):
             if not any(j in words for j in ["link", "important", "notice", "registration", "update", "batch", "branches"]):
                 return True
 
@@ -420,27 +422,35 @@ class OpportunityAgent:
         if any(w in subj_clean for w in auth_signals) or any(w in body_clean[:250] for w in auth_signals):
             return False, "authentication/security"
 
-        # 2. Immediate negative exclusion: E-commerce, Transactions, Bills, Coupons, Travel, Banking, Infrastructure
+        # 2. Immediate negative exclusion: E-commerce, Travel, SaaS Marketing, Banking, Bills, Trials
         commerce_signals = [
             "order confirmed", "order placed", "your order", "payment received", "receipt for",
             "invoice", "billed to", "statement of account", "transaction successful",
             "package delivered", "shipment", "out for delivery", "refund processed",
             "cashback", "coupon code", "discount on", "% off", "flat rs", "sale ends",
             "subscription renewed", "membership renewed", "webinar", "free masterclass",
-            "course discount", "upgrade your plan", "terms of service updated",
-            "irctc", "pnr", "train ticket", "flight ticket", "account debited", "account credited",
-            "bank alert", "axis bank", "credit card statement", "card ending", "upi transaction",
+            "expert session", "course discount", "upgrade your plan",
+            "terms of service", "privacy policy update", "api usage limits", "workspace ai policies",
+            "free trial", "starter and professional plans", "geforce", "dlss", "game ready driver",
+            "your frame benefits", "in-store savings", "cyber monday", "deal ends soon", "offer ends today",
+            "cancel ticket", "pnr number", "irctc", "train ticket", "flight ticket", "e-ticketing",
+            "account debited", "account credited", "bank alert", "axis bank", "steal money from account",
+            "beware of apps", "credit card statement", "card ending", "upi transaction",
             "credited to your a/c", "debited from your a/c", "inr ", "amount credited",
             "application submitted successfully", "your application has been submitted",
             "application confirmation", "thanks for filling in this form",
             "1 new update on rewards", "rewards you could win", "isp opportunity",
-            "recent industry security disclosures"
+            "recent industry security disclosures", "google ai plus has been added",
+            "new creative ai assistant", "meet cora", "cluster health telemetry",
+            "upload your resume — you", "you're one step away", "daily ai quiz challenge",
+            "win a macbook", "meta ai glasses", "general body meeting", "apartment owners",
+            "society notice", "paper submission", "paper id:", "track name:",
+            "enquired about full stack", "counsellor will call", "full stack development brochure",
+            "interview got interrupted", "interview suddenly got interrupted", "interview rescheduled",
+            "ended within just", "passive payment testing", "bank account credentials",
+            "curated deep dive", "builder news", "helps excel in the aptitude tests"
         ]
-        if any(w in subj_clean for w in commerce_signals) or any(w in body_clean[:250] for w in [
-            "application submitted successfully", "your application has been submitted",
-            "thanks for filling in this form", "irctc e-ticketing", "account debited",
-            "amount credited", "upi transaction", "credited to your a/c"
-        ]):
+        if any(w in subj_clean for w in commerce_signals) or any(w in body_clean[:800] for w in commerce_signals):
             return False, "transactional/promotional/receipt"
 
         # 3. Exclude Non-Career Campus / University Notices (Surveys, Fests, Admin, Elections, Exams, Marks)
@@ -454,41 +464,72 @@ class OpportunityAgent:
             "blood donation camp", "nss activity", "ncc drill", "dj night", "celebrity night",
             "mid term examination", "mid term exam", "mid-term examination", "capstone project",
             "examiner marks submission", "guide and examiner", "marks submission", "pending scse",
+            "mte marks", "project mte", "7th semester project",
             "take a second look", "weekly digest"
         ]
-        if any(w in subj_clean for w in non_career_campus):
+        if any(w in subj_clean for w in non_career_campus) or any(w in body_clean[:400] for w in [
+            "mte marks", "guide and examiner", "marks submission", "general body meeting", "apartment owners"
+        ]):
             return False, "campus_survey_or_admin"
 
-        # Exclude known promo domains & general newsletter digests & infrastructure platforms
+        # Exclude known promo domains, SaaS/product newsletters, travel, bank & infrastructure platforms
         promo_domains = [
-            "supabase.com", "cipherschools.com", "crio.do", "crio.in",
-            "accounts.google.com", "spotify.com", "netflix.com", "youtube.com",
-            "medium.com", "substack.com", "udemy.com", "coursera.com",
-            "resend.dev", "support@github.com", "noreply@github.com",
-            "mail.instagram.com", "facebookmail.com", "twitter.com", "x.com",
-            "linkedin.com", "leetcode.com", "devpost.com", "unstop.news",
+            "supabase.com", "cipherschools.com", "accounts.google.com", "spotify.com",
+            "netflix.com", "youtube.com", "medium.com", "substack.com", "udemy.com",
+            "coursera.com", "coursera.org", "resend.dev", "support@github.com", "noreply@github.com",
+            "notifications@github.com", "mail.instagram.com", "facebookmail.com", "twitter.com",
+            "x.com", "linkedin.com", "leetcode.com", "devpost.com", "unstop.news",
             "acciojob-team.org", "codeforces.com", "render.com", "vercel.com",
-            "axis.bank.in", "axisbank.com", "hdfcbank.com", "icicibank.com", "sbi.co.in"
+            "axis.bank.in", "axisbank.com", "axisbankmail.bank.in", "hdfcbank.com", "icicibank.com", "sbi.co.in",
+            "irctc.co.in", "figma.com", "canva.com", "openai.com", "nvidia.com",
+            "email.samsung.com", "myunidays.com", "stake.com", "mygateapp.in",
+            "mongodb.com", "msr-cmt.org", "mail.airkrit.com", "beehiiv.com",
+            "googledev-noreply@google.com", "cloudplatform-noreply@google.com",
+            "nptel.iitm.ac.in", "jos@mail.internshala.com", "resumenc@naukri.com",
+            "eventnc@naukri.com", "informationnc@naukri.com", "updates.tcsion.com",
+            "emails.commudle.com", "pod.ai", "m.utest.com"
         ]
         if any(pd in from_clean for pd in promo_domains):
             return False, "excluded_domain"
 
-        # 4. Must contain genuine Career / Recruitment / Hiring Signals
-        career_keywords = [
-            "campus recruitment", "placement drive", "recruitment drive", "campus drive",
-            "pool campus", "hiring drive", "placement cell", "training & placement", "tpo", "crc",
-            "job opening", "job opportunity", "internship opportunity", "we are hiring", "hiring",
-            "is hiring for", "inviting applications", "registration required", "job description",
-            "role:", "designation:", "eligibility criteria", "eligibility", "ctc:", "stipend:", "package:",
-            "compensation", "per month", "lpa", "batch 202", "graduating batch", "b.tech", "mca", "b.e.",
-            "fresher hiring", "fresher", "intern", "internship", "developer", "software engineer",
-            "software developer", "full stack", "frontend engineer", "backend engineer",
-            "graduate engineer trainee", "sde-", "sde 1", "sde i", "sde", "interview invitation",
-            "shortlisted for", "online assessment", "selection process", "job specification", "job profile"
-        ]
-        has_career_keyword = any(k in combined for k in career_keywords)
-        if not has_career_keyword:
+        # Strip URLs before keyword checking so base64 tracking links or words like "internet" never false-match
+        text_no_urls = re.sub(r"https?://\S+", " ", combined)
+        subj_no_urls = re.sub(r"https?://\S+", " ", subj_clean)
+        body_no_urls = re.sub(r"https?://\S+", " ", body_clean)
+
+        # 4. Must contain genuine Career / Recruitment / Hiring Signals (strict word boundaries!)
+        career_pattern = re.compile(
+            r"\b(?:"
+            r"campus recruitment|placement drive|recruitment drive|campus drive|pool campus|hiring drive|"
+            r"placement cell|training & placement|\btpo\b|\bcrc\b|job opening|job opportunity|"
+            r"internship opportunity|we are hiring|is hiring|now hiring|inviting applications|"
+            r"job description|designation:|eligibility criteria|eligibility|ctc:|stipend:|package:|"
+            r"compensation|per month|lpa|batch 202\d|graduating batch|b\.tech|mca|b\.e\.|"
+            r"fresher hiring|freshers|intern|internship|software engineer|software developer|"
+            r"full stack developer|full stack engineer|frontend engineer|backend engineer|"
+            r"graduate engineer trainee|sde(?:-[123]| 1| 2| i| ii)?|interview invitation|"
+            r"shortlisted for|online assessment|selection process|job specification|job profile|"
+            r"walk-in interview|hiring challenge|hiring contest|innovation challenge|code-a-thon|hackquest|apprenticeship|"
+            r"india ai open|take the test|year of passing|data analyst"
+            r")\b",
+            re.IGNORECASE
+        )
+        if not career_pattern.search(text_no_urls):
             return False, "no_career_keywords"
+
+        # Require explicit hiring/recruitment/career intent (prevents SaaS/newsletter false positives mentioning "developer")
+        hiring_intent_pattern = re.compile(
+            r"\b(?:"
+            r"hiring|hire|recruitment|recruiter|recruiting|placement|placements|job|jobs|"
+            r"vacancy|vacancies|opening|openings|career|careers|internship|interns|trainee|"
+            r"apprentice|apprenticeship|shortlisted|online assessment|selection process|"
+            r"walk-in|interview|ctc|stipend|eligibility|batch\s*202\d|year of passing|"
+            r"hiring challenge|innovation challenge|code-a-thon|hackquest|india ai open|take the test|round\s*1"
+            r")\b",
+            re.IGNORECASE
+        )
+        if not hiring_intent_pattern.search(text_no_urls):
+            return False, "no_hiring_intent"
 
         # 5. Must have an authentic application link, recruiter notice, or drive specification
         google_form_url = self.extract_google_form_url(text)
@@ -500,13 +541,12 @@ class OpportunityAgent:
             google_form_url or has_portal_url or
             re.search(r"https?://[^\s<>\"']+", text)
         )
-        career_subj_keywords = [
-            "hiring", "drive", "recruitment", "interview", "shortlisted", "intern", "internship",
-            "job", "opening", "opportunity", "assessment", "selection", "notice", "registration",
-            "batch 202", "placement", "trainee", "developer", "engineer"
-        ]
-        has_career_subj = any(k in subj_clean for k in career_subj_keywords)
-        has_career_body_details = any(k in body_clean for k in ["stipend", "ctc", "package", "duration", "role and responsibilities", "eligibility", "selection process"])
+        career_subj_pattern = re.compile(
+            r"\b(?:hiring|drive|recruitment|interview|shortlisted|intern|internship|job|opening|opportunity|assessment|selection|registration|batch\s*202\d|placement|trainee|developer|engineer|data analyst|code-a-thon|hackquest|walk-in)\b",
+            re.IGNORECASE
+        )
+        has_career_subj = bool(career_subj_pattern.search(subj_no_urls))
+        has_career_body_details = any(k in body_no_urls for k in ["stipend", "ctc", "package", "duration", "role and responsibilities", "eligibility", "selection process", "is hiring", "full-time", "on-site role"])
 
         if not has_any_link and not (has_career_subj or has_career_body_details):
             return False, "missing_application_route"
@@ -683,28 +723,113 @@ class OpportunityAgent:
     }
 
     DEADLINE_TRIGGER = (
-        r'(?:registration\s+deadline|submission\s+deadline|deadline\s+to\s+register|'
-        r'last\s+date\s+to\s+register|date\s+of\s+registration|last\s+date|'
-        r'apply\s+before|register\s+by|register\s+before|fill\s+the\s+form\s+before|'
-        r'closes\s+on|latest\s+by|deadline)'
+        r'\b(?:'
+        r'registration(?:s)?\s+(?:deadline|close[sd]?|ending|ends|open\s+(?:till|until)|continue\s+(?:till|until))|'
+        r'application(?:s)?\s+(?:deadline|close[sd]?|ending|ends|open\s+(?:till|until))|'
+        r'submission\s+(?:deadline|close[sd]?)|form\s+(?:will\s+)?close[sd]?|'
+        r'deadline\s*(?:is|to\s+(?:apply|register|submit)|for\s+(?:registration|applying|submission))?|'
+        r'last\s+dat(?:e|a)\s*(?:to\s+(?:apply|register|submit|fill)|for\s+(?:registration|submission|applying))?|'
+        r'last\s+day\s*(?:to\s+(?:apply|register|submit))?|'
+        r'closing\s+dat(?:e|a)|due\s+dat(?:e|a)|valid\s+(?:till|until|upto|up\s+to)|'
+        r'apply\s+(?:on\s+or\s+)?(?:before|by|till|until)|'
+        r'register\s+(?:on\s+or\s+)?(?:before|by|till|until)|'
+        r'submit\s+(?:on\s+or\s+)?(?:before|by|till|until)|'
+        r'on\s+or\s+before|'
+        r'complete\s+(?:your\s+(?:application|registration|form)\s+)?(?:before|by|till|until)|'
+        r'fill\s+(?:the\s+)?(?:google\s+)?form\s+(?:before|by|till|until)|'
+        r'(?:window|portal|link|event|drive)\s+(?:will\s+be\s+)?(?:active\s+|open\s+)?(?:closes?\s+)?(?:till|until|on|by)|'
+        r'(?:open|active|available)\s+(?:till|until)|'
+        r'(?:you\s+now\s+have|have|extended)\s+(?:till|until)|'
+        r'closes?\s+(?:on|by|at|till|until)|closed\s+(?:on|by)|ends?\s+(?:on|by|at)|'
+        r'expires?\s+(?:on|by|at)|latest\s+by|hurry[!,\s]+(?:last\s+date|closes?)'
+        r')\b'
     )
 
-    def parse_deadline(self, text: str) -> tuple[Optional[str], Optional[str]]:
+    _TIME_RE = r'([0-9]{1,2})(?:[:.]([0-9]{2}))?\s*(AM|PM)'
+    _TIME_24_RE = r'([01]?[0-9]|2[0-3]):([0-5][0-9])(?:\s*(?:hrs?|ist))?'
+    _WEEKDAY_OPT = r'(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\s*)?'
+    _MONTH_NAME = r'(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)'
+    _SEP = r'(?:[ \t]*[\|:\-–—]?[ \t]*(?:\n[ \t]*)?(?:is|on|by|till|until|at|before|as|the)?[ \t]*){0,4}'
+
+    def _safe_build_dt(
+        self,
+        year: int,
+        month: int,
+        day: int,
+        hr: Optional[int] = None,
+        mn: Optional[int] = None
+    ) -> Optional[datetime]:
+        ist = timezone(timedelta(hours=5, minutes=30))
+        final_hr = 23 if hr is None else hr
+        final_mn = 59 if mn is None else mn
+        final_sec = 59 if hr is None else 0
+        try:
+            return datetime(year, month, day, final_hr, final_mn, final_sec, tzinfo=ist)
+        except ValueError:
+            return None
+
+    def _parse_ampm(self, hr_str: str, mn_str: Optional[str], ampm: str) -> tuple[int, int]:
+        hr = int(hr_str)
+        mn = int(mn_str) if mn_str else 0
+        ap = ampm.upper()
+        if ap == 'PM' and hr < 12:
+            hr += 12
+        elif ap == 'AM' and hr == 12:
+            hr = 0
+        return hr, mn
+
+    def _infer_year(self, month_num: int, reference_dt: Optional[datetime]) -> int:
+        if reference_dt:
+            # If email arrived in Nov/Dec and deadline month is Jan/Feb, advance year
+            if reference_dt.month >= 11 and month_num <= 2:
+                return reference_dt.year + 1
+            return reference_dt.year
+        return datetime.now(timezone.utc).year
+
+    def parse_deadline(self, text: str, reference_dt: Optional[datetime] = None) -> tuple[Optional[str], Optional[str]]:
         """
-        Extracts genuine deadline and formatted raw string directly from notice text.
+        Extracts genuine deadline and formatted raw string directly from notice text ("as it is" from the email).
+        Supports Day-Month-Year, Month-Day-Year, numeric DD/MM/YYYY, ISO YYYY-MM-DD,
+        HTML-table pipe separators, 12h/24h times, and explicit relative phrases (e.g., "closes tomorrow").
         Returns (ISO_string, raw_string) or (None, None) if no deadline is specified in the email.
         """
         if not text:
             return None, None
-        clean = text.replace('\xa0', ' ').replace('&nbsp;', ' ')
 
-        # 1. Date then Time: e.g. 16th October 2026 till 03.00 PM, 23rd Oct 2026, 11:59 PM
+        clean = re.sub(r'[\u200b-\u200f\u00ad\u034f\ufeff]+', '', text)
+        clean = pyhtml.unescape(clean).replace('\xa0', ' ').replace('&nbsp;', ' ')
+        # Strip raw email headers so Date: header doesn't accidentally interact
+        clean = re.sub(r'^(?:Subject|From|To|Cc|Date|Message-ID|Reply-To):.*$', '', clean, flags=re.MULTILINE | re.IGNORECASE)
+        clean = re.sub(r'[ \t]+', ' ', clean)
+
+        ref_ist = None
+        if reference_dt:
+            ist = timezone(timedelta(hours=5, minutes=30))
+            ref_ist = reference_dt.astimezone(ist) if reference_dt.tzinfo else reference_dt.replace(tzinfo=ist)
+
+        # 0. Explicit parenthetical after relative word e.g. "closed by tomorrow (03 November 2026)"
+        m_rel_paren = re.search(
+            self.DEADLINE_TRIGGER + self._SEP + r'(?:tomorrow|today)\s*\(\s*' + self._WEEKDAY_OPT +
+            r'([0-9]{1,2})(?:st|nd|rd|th)?\s+' + self._MONTH_NAME + r'(?:,?\s*([0-9]{4}))?\s*\)',
+            clean,
+            re.IGNORECASE
+        )
+        if m_rel_paren:
+            day, month_str, year = m_rel_paren.groups()
+            m_num = self.MONTH_MAP.get(month_str.lower()[:3])
+            if m_num:
+                y_num = int(year) if year else self._infer_year(m_num, ref_ist)
+                dt = self._safe_build_dt(y_num, m_num, int(day))
+                if dt:
+                    raw_str = f"{int(day):02d} {month_str.title()} {y_num}"
+                    return dt.isoformat(), raw_str
+
+        # 1a. Day Month Year + Time (12h AM/PM), supports spaces or hyphens like 11-DEC-2026
         m1 = re.search(
-            self.DEADLINE_TRIGGER + r'\s*[-:]*\s*(?:is\s*)?'
-            r'(?:tomorrow\s*,\s*|today\s*,\s*)?'
-            r'([0-9]{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]+)(?:\s+([0-9]{4}))?'
-            r'(?:,?\s*(?:till|by|at|,)\s*|\s+)'
-            r'([0-9]{1,2})[:.]([0-9]{2})\s*(AM|PM)',
+            self.DEADLINE_TRIGGER + self._SEP +
+            r'(?:(?:tomorrow|today)\s*[,:]?\s*)?' + self._WEEKDAY_OPT +
+            r'([0-9]{1,2})(?:st|nd|rd|th)?[\s/\-]+' + self._MONTH_NAME + r'(?:[,\s/\-]+([0-9]{4}))?'
+            r'(?:\s*(?:,|at|till|until|by|-|–)?\s*' + self._TIME_RE + r')',
             clean,
             re.IGNORECASE
         )
@@ -712,25 +837,40 @@ class OpportunityAgent:
             day, month_str, year, hr_str, mn_str, ampm = m1.groups()
             m_num = self.MONTH_MAP.get(month_str.lower()[:3])
             if m_num:
-                d_num = int(day)
-                y_num = int(year) if year else 2026
-                hr = int(hr_str)
-                mn = int(mn_str)
-                ampm = ampm.upper()
-                if ampm == 'PM' and hr < 12:
-                    hr += 12
-                elif ampm == 'AM' and hr == 12:
-                    hr = 0
-                dt = datetime(y_num, m_num, d_num, hr, mn, tzinfo=timezone.utc)
-                raw_str = f"{day} {month_str.title()} {y_num}, {int(hr_str):02d}:{mn_str} {ampm}"
-                return dt.isoformat(), raw_str
+                y_num = int(year) if year else self._infer_year(m_num, ref_ist)
+                hr, mn = self._parse_ampm(hr_str, mn_str, ampm)
+                dt = self._safe_build_dt(y_num, m_num, int(day), hr, mn)
+                if dt:
+                    time_disp = f"{int(hr_str)}:{mn_str or '00'} {ampm.upper()}"
+                    raw_str = f"{int(day)} {month_str.title()} {y_num}, {time_disp}"
+                    return dt.isoformat(), raw_str
 
-        # 2. Time then Date: e.g. 04:00 PM, 9th Oct 2026 or is 02:00 PM, 14th May 2026
+        # 1b. Month Day, Year + Time (e.g. November 19, 2026 at 5:30 PM)
+        m1_mdy = re.search(
+            self.DEADLINE_TRIGGER + self._SEP +
+            r'(?:(?:tomorrow|today)\s*[,:]?\s*)?' + self._WEEKDAY_OPT +
+            self._MONTH_NAME + r'\s+([0-9]{1,2})(?:st|nd|rd|th)?(?:,?\s*([0-9]{4}))?'
+            r'(?:\s*(?:,|at|till|until|by|-|–)?\s*' + self._TIME_RE + r')',
+            clean,
+            re.IGNORECASE
+        )
+        if m1_mdy:
+            month_str, day, year, hr_str, mn_str, ampm = m1_mdy.groups()
+            m_num = self.MONTH_MAP.get(month_str.lower()[:3])
+            if m_num:
+                y_num = int(year) if year else self._infer_year(m_num, ref_ist)
+                hr, mn = self._parse_ampm(hr_str, mn_str, ampm)
+                dt = self._safe_build_dt(y_num, m_num, int(day), hr, mn)
+                if dt:
+                    time_disp = f"{int(hr_str)}:{mn_str or '00'} {ampm.upper()}"
+                    raw_str = f"{month_str.title()} {int(day)}, {y_num}, {time_disp}"
+                    return dt.isoformat(), raw_str
+
+        # 2a. Time then Day Month Year (e.g. 04:00 PM, 9th Oct 2026 or 02:00 PM on 14th May 2026)
         m2 = re.search(
-            self.DEADLINE_TRIGGER + r'\s*[-:]*\s*(?:is\s*)?'
-            r'([0-9]{1,2})[:.]([0-9]{2})\s*(AM|PM),?\s*'
-            r'(?:on\s*)?'
-            r'([0-9]{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]+)(?:\s+([0-9]{4}))?',
+            self.DEADLINE_TRIGGER + self._SEP +
+            self._TIME_RE + r'\s*(?:,?\s*(?:on|by)?\s*)?' + self._WEEKDAY_OPT +
+            r'([0-9]{1,2})(?:st|nd|rd|th)?\s+' + self._MONTH_NAME + r'(?:,?\s*([0-9]{4}))?',
             clean,
             re.IGNORECASE
         )
@@ -738,47 +878,94 @@ class OpportunityAgent:
             hr_str, mn_str, ampm, day, month_str, year = m2.groups()
             m_num = self.MONTH_MAP.get(month_str.lower()[:3])
             if m_num:
-                d_num = int(day)
-                y_num = int(year) if year else 2026
-                hr = int(hr_str)
-                mn = int(mn_str)
-                ampm = ampm.upper()
-                if ampm == 'PM' and hr < 12:
-                    hr += 12
-                elif ampm == 'AM' and hr == 12:
-                    hr = 0
-                dt = datetime(y_num, m_num, d_num, hr, mn, tzinfo=timezone.utc)
-                raw_str = f"{day} {month_str.title()} {y_num}, {int(hr_str):02d}:{mn_str} {ampm}"
+                y_num = int(year) if year else self._infer_year(m_num, ref_ist)
+                hr, mn = self._parse_ampm(hr_str, mn_str, ampm)
+                dt = self._safe_build_dt(y_num, m_num, int(day), hr, mn)
+                if dt:
+                    time_disp = f"{int(hr_str)}:{mn_str or '00'} {ampm.upper()}"
+                    raw_str = f"{int(day)} {month_str.title()} {y_num}, {time_disp}"
+                    return dt.isoformat(), raw_str
+
+        # 2b. Time then Month Day, Year (e.g. 11:59 PM on November 19, 2026)
+        m2_mdy = re.search(
+            self.DEADLINE_TRIGGER + self._SEP +
+            self._TIME_RE + r'\s*(?:,?\s*(?:on|by)?\s*)?' + self._WEEKDAY_OPT +
+            self._MONTH_NAME + r'\s+([0-9]{1,2})(?:st|nd|rd|th)?(?:,?\s*([0-9]{4}))?',
+            clean,
+            re.IGNORECASE
+        )
+        if m2_mdy:
+            hr_str, mn_str, ampm, month_str, day, year = m2_mdy.groups()
+            m_num = self.MONTH_MAP.get(month_str.lower()[:3])
+            if m_num:
+                y_num = int(year) if year else self._infer_year(m_num, ref_ist)
+                hr, mn = self._parse_ampm(hr_str, mn_str, ampm)
+                dt = self._safe_build_dt(y_num, m_num, int(day), hr, mn)
+                if dt:
+                    time_disp = f"{int(hr_str)}:{mn_str or '00'} {ampm.upper()}"
+                    raw_str = f"{month_str.title()} {int(day)}, {y_num}, {time_disp}"
+                    return dt.isoformat(), raw_str
+
+        # 3a. ISO YYYY-MM-DD / YYYY/MM/DD with optional time
+        m3_iso = re.search(
+            self.DEADLINE_TRIGGER + self._SEP +
+            r'(202[4-9]|203[0-9])[/\-](0?[1-9]|1[0-2])[/\-](0?[1-9]|[12][0-9]|3[01])'
+            r'(?:[,\sT]+(?:till|by|at|,)?\s*([0-9]{1,2})[:.]([0-9]{2})\s*(AM|PM)?)?',
+            clean,
+            re.IGNORECASE
+        )
+        if m3_iso:
+            y_str, m_str, d_str, hr_str, mn_str, ampm = m3_iso.groups()
+            y_num, m_num, d_num = int(y_str), int(m_str), int(d_str)
+            if hr_str:
+                hr, mn = self._parse_ampm(hr_str, mn_str, ampm) if ampm else (int(hr_str), int(mn_str or 0))
+            else:
+                hr, mn = None, None
+            dt = self._safe_build_dt(y_num, m_num, d_num, hr, mn)
+            if dt:
+                if hr_str:
+                    t_str = f"{int(hr_str)}:{mn_str} {ampm.upper()}" if ampm else f"{int(hr_str):02d}:{mn_str}"
+                    raw_str = f"{y_num}-{m_num:02d}-{d_num:02d}, {t_str}"
+                else:
+                    raw_str = f"{y_num}-{m_num:02d}-{d_num:02d}"
                 return dt.isoformat(), raw_str
 
-        # 3. Numeric Date: e.g. 16/10/2026, 16-10-2026, 16.10.2026 with optional time
+        # 3b. Numeric Date: e.g. 25/11/2026, 18-12-2026, 30.11.26 with optional time
         m3_num = re.search(
-            self.DEADLINE_TRIGGER + r'\s*[-:]*\s*(?:is\s*)?'
-            r'([0-9]{1,2})[/\.-]([0-9]{1,2})[/\.-]([0-9]{4})'
-            r'(?:[,\s]+(?:till|by|at|,)?\s*([0-9]{1,2})[:.]([0-9]{2})\s*(AM|PM)?)?',
+            self.DEADLINE_TRIGGER + self._SEP +
+            r'([0-9]{1,2})[/\.-]([0-9]{1,2})[/\.-]([0-9]{2,4})'
+            r'(?:[,\s]+(?:till|until|by|at|,)?\s*([0-9]{1,2})(?:[:.]([0-9]{2}))?\s*(AM|PM)?)?',
             clean,
             re.IGNORECASE
         )
         if m3_num:
-            d_str, m_str, y_str, hr_str, mn_str, ampm = m3_num.groups()
-            d_num, m_num, y_num = int(d_str), int(m_str), int(y_str)
+            p1_str, p2_str, y_str, hr_str, mn_str, ampm = m3_num.groups()
+            p1, p2 = int(p1_str), int(p2_str)
+            y_num = int(y_str) if len(y_str) == 4 else (2000 + int(y_str))
+            if p2 > 12 and 1 <= p1 <= 12:
+                m_num, d_num = p1, p2
+            else:
+                d_num, m_num = p1, p2
             if 1 <= m_num <= 12 and 1 <= d_num <= 31:
-                hr = int(hr_str) if hr_str else 23
-                mn = int(mn_str) if mn_str else 59
-                ampm = (ampm or "").upper()
-                if ampm == 'PM' and hr < 12:
-                    hr += 12
-                elif ampm == 'AM' and hr == 12:
-                    hr = 0
-                dt = datetime(y_num, m_num, d_num, hr, mn, tzinfo=timezone.utc)
-                raw_str = f"{d_num:02d}/{m_num:02d}/{y_num}, {hr:02d}:{mn:02d}"
-                return dt.isoformat(), raw_str
+                if hr_str and (mn_str or ampm):
+                    hr, mn = self._parse_ampm(hr_str, mn_str, ampm) if ampm else (int(hr_str), int(mn_str))
+                else:
+                    hr, mn = None, None
+                dt = self._safe_build_dt(y_num, m_num, d_num, hr, mn)
+                if dt:
+                    base_date = f"{p1:02d}/{p2:02d}/{y_num}"
+                    if hr_str and (mn_str or ampm):
+                        t_str = f"{int(hr_str):02d}:{mn_str or '00'} {ampm.upper()}" if ampm else f"{int(hr_str):02d}:{mn_str}"
+                        raw_str = f"{base_date}, {t_str}"
+                    else:
+                        raw_str = base_date
+                    return dt.isoformat(), raw_str
 
-        # 4. Date only: e.g. 18th September 2026 or 23rd Oct 2026
+        # 4a. Day Month [Year] (no time specified — supports spaces or hyphens like 11-DEC-2026)
         m4 = re.search(
-            self.DEADLINE_TRIGGER + r'\s*[-:]*\s*(?:is\s*)?'
-            r'(?:tomorrow\s*,\s*|today\s*,\s*)?'
-            r'([0-9]{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]+)(?:\s+([0-9]{4}))?',
+            self.DEADLINE_TRIGGER + self._SEP +
+            r'(?:(?:tomorrow|today)\s*[,:]?\s*)?' + self._WEEKDAY_OPT +
+            r'([0-9]{1,2})(?:st|nd|rd|th)?[\s/\-]+' + self._MONTH_NAME + r'(?:[,\s/\-]+([0-9]{4}))?',
             clean,
             re.IGNORECASE
         )
@@ -786,11 +973,89 @@ class OpportunityAgent:
             day, month_str, year = m4.groups()
             m_num = self.MONTH_MAP.get(month_str.lower()[:3])
             if m_num:
-                d_num = int(day)
-                y_num = int(year) if year else 2026
-                dt = datetime(y_num, m_num, d_num, 23, 59, tzinfo=timezone.utc)
-                raw_str = f"{day} {month_str.title()} {y_num}, 11:59 PM"
+                y_num = int(year) if year else self._infer_year(m_num, ref_ist)
+                dt = self._safe_build_dt(y_num, m_num, int(day))
+                if dt:
+                    raw_str = f"{int(day)} {month_str.title()} {y_num}"
+                    return dt.isoformat(), raw_str
+
+        # 4b. Month Day[, Year] (e.g. "Registration closes: November 19, 2026")
+        m4_mdy = re.search(
+            self.DEADLINE_TRIGGER + self._SEP +
+            r'(?:(?:tomorrow|today)\s*[,:]?\s*)?' + self._WEEKDAY_OPT +
+            self._MONTH_NAME + r'\s+([0-9]{1,2})(?:st|nd|rd|th)?(?:,?\s*([0-9]{4}))?',
+            clean,
+            re.IGNORECASE
+        )
+        if m4_mdy:
+            month_str, day, year = m4_mdy.groups()
+            m_num = self.MONTH_MAP.get(month_str.lower()[:3])
+            if m_num:
+                y_num = int(year) if year else self._infer_year(m_num, ref_ist)
+                dt = self._safe_build_dt(y_num, m_num, int(day))
+                if dt:
+                    raw_str = f"{month_str.title()} {int(day)}, {y_num}"
+                    return dt.isoformat(), raw_str
+
+        # 5. Relative Deadline anchored to email arrival date (tomorrow, today, in N hours/days, next week)
+        if ref_ist:
+            m_tomorrow = re.search(
+                self.DEADLINE_TRIGGER + self._SEP + r'tomorrow(?:\s*(?:by|at|till|before)?\s*' + self._TIME_RE + r')?',
+                clean,
+                re.IGNORECASE
+            )
+            if m_tomorrow:
+                target_day = ref_ist + timedelta(days=1)
+                hr_str, mn_str, ampm = m_tomorrow.groups()
+                if hr_str and ampm:
+                    hr, mn = self._parse_ampm(hr_str, mn_str, ampm)
+                    dt = target_day.replace(hour=hr, minute=mn, second=0, microsecond=0)
+                    raw_str = f"Tomorrow ({target_day.strftime('%d %b %Y')}), {int(hr_str)}:{mn_str or '00'} {ampm.upper()}"
+                else:
+                    dt = target_day.replace(hour=23, minute=59, second=59, microsecond=0)
+                    raw_str = f"Tomorrow ({target_day.strftime('%d %b %Y')})"
                 return dt.isoformat(), raw_str
+
+            m_today = re.search(
+                self.DEADLINE_TRIGGER + self._SEP + r'(?:today|tonight|eod|end of (?:the )?day)(?:\s*(?:by|at|till|before)?\s*' + self._TIME_RE + r')?',
+                clean,
+                re.IGNORECASE
+            )
+            if m_today:
+                hr_str, mn_str, ampm = m_today.groups()
+                if hr_str and ampm:
+                    hr, mn = self._parse_ampm(hr_str, mn_str, ampm)
+                    dt = ref_ist.replace(hour=hr, minute=mn, second=0, microsecond=0)
+                    raw_str = f"Today ({ref_ist.strftime('%d %b %Y')}), {int(hr_str)}:{mn_str or '00'} {ampm.upper()}"
+                else:
+                    dt = ref_ist.replace(hour=23, minute=59, second=59, microsecond=0)
+                    raw_str = f"Today ({ref_ist.strftime('%d %b %Y')})"
+                return dt.isoformat(), raw_str
+
+            m_rel_num = re.search(
+                r'(?:closes?|ends?|expires?|valid\s+for|within|next)\s+(?:in\s+)?([0-9]{1,2})\s+(hour|hours|hrs|hr|day|days)\b',
+                clean,
+                re.IGNORECASE
+            )
+            if m_rel_num:
+                qty_str, unit = m_rel_num.groups()
+                qty = int(qty_str)
+                if unit.lower().startswith('h'):
+                    dt = ref_ist + timedelta(hours=qty)
+                    raw_str = f"{dt.strftime('%d %b %Y, %I:%M %p')} (within {qty}h)"
+                else:
+                    dt = (ref_ist + timedelta(days=qty)).replace(hour=23, minute=59, second=59, microsecond=0)
+                    raw_str = dt.strftime('%d %b %Y')
+                return dt.isoformat(), raw_str
+
+            m_next_week = re.search(
+                self.DEADLINE_TRIGGER + self._SEP + r'next\s+week\b',
+                clean,
+                re.IGNORECASE
+            )
+            if m_next_week:
+                dt = (ref_ist + timedelta(days=7)).replace(hour=23, minute=59, second=59, microsecond=0)
+                return dt.isoformat(), f"Next Week ({dt.strftime('%d %b %Y')})"
 
         return None, None
 
@@ -852,6 +1117,26 @@ class OpportunityAgent:
             candidates.append((CompanyValidator.score_candidate(cleaned_subj), cleaned_subj))
 
         # 3. Body text indicators
+        m_table_comp = re.search(
+            r'(?:^|\n)\s*(?:company(?:\s+name)?|name\s+of\s+(?:the\s+)?company|organization|employer)\s*(?:[:\-–|]\s*|\n+\s*)([A-Za-z0-9][A-Za-z0-9\s&.,()\'"-]{1,65}?)(?:\s*(?:\n|\||$))',
+            clean_no_html,
+            re.IGNORECASE
+        )
+        if m_table_comp:
+            c = CompanyValidator.clean_name(m_table_comp.group(1))
+            if CompanyValidator.is_valid_company(c):
+                candidates.append((CompanyValidator.score_candidate(c) + 35, c))
+
+        m_for_comp = re.search(
+            r'(?:interview\s+details\s+for|recruitment\s+drive\s+for|hiring\s+drive\s+of|on-?campus\s+drive\s+(?:by|of|for))\s+([A-Za-z0-9][A-Za-z0-9\s&.()\'"-]{1,40}?)(?:\s*[–\-:|(\n]|$)',
+            clean_no_html,
+            re.IGNORECASE
+        )
+        if m_for_comp:
+            c = CompanyValidator.clean_name(m_for_comp.group(1))
+            if CompanyValidator.is_valid_company(c):
+                candidates.append((CompanyValidator.score_candidate(c) + 25, c))
+
         m_body = re.search(
             r'(?:inform you that|pleased to inform you that|greetings from)\s+([A-Za-z0-9\s&.()\'\"-]{2,35}?)(?:\([^)]*\))?\s+(?:is hiring|is interested in hiring|is conducting|is visiting)',
             clean_no_html,
@@ -916,11 +1201,20 @@ class OpportunityAgent:
             if CompanyValidator.is_valid_company(c):
                 candidates.append((CompanyValidator.score_candidate(c) + 10, c))
 
-        # 6. Fallback well-known companies match against body
+        # 6. Fallback well-known companies match against body (ignoring URLs and tool names like Google Form / Microsoft Teams)
+        body_for_company_scan = re.sub(r"https?://\S+", " ", clean_no_html)
+        body_for_company_scan = re.sub(
+            r"\b(?:google\s+(?:forms?|meet|docs?|sheets?|drive|calendar|classroom|mail|chrome|url)|"
+            r"microsoft\s+(?:teams|forms?|word|excel|powerpoint|office|azure|outlook)|"
+            r"adobe\s+(?:acrobat|reader|pdf))\b",
+            " ",
+            body_for_company_scan,
+            flags=re.IGNORECASE
+        )
         for kc in sorted(CompanyValidator.KNOWN_COMPANIES, key=len, reverse=True):
-            if len(kc) > 3 and re.search(rf"\b{re.escape(kc)}\b", clean_no_html, re.IGNORECASE):
+            if len(kc) > 3 and re.search(rf"\b{re.escape(kc)}\b", body_for_company_scan, re.IGNORECASE):
                 # Verify match
-                m = re.search(rf"\b{re.escape(kc)}\b", clean_no_html, re.IGNORECASE)
+                m = re.search(rf"\b{re.escape(kc)}\b", body_for_company_scan, re.IGNORECASE)
                 matched_text = m.group(0).strip()
                 candidates.append((40, matched_text.title()))
                 break
@@ -1008,8 +1302,28 @@ class OpportunityAgent:
             url_match = re.search(r"https?://[^\s<>\"']+", text)
             application_url = url_match.group(0) if url_match else None
 
+        # 4b. Compute email timestamp before deadline parsing (needed for relative deadlines)
+        final_email_time = email_received_at
+        if not final_email_time:
+            date_m = re.search(r"^Date:\s*(.+)$", text, re.MULTILINE | re.IGNORECASE)
+            if date_m:
+                import email.utils
+                try:
+                    dt = email.utils.parsedate_to_datetime(date_m.group(1).strip())
+                    final_email_time = dt.astimezone(timezone.utc).isoformat()
+                except Exception:
+                    pass
+        if not final_email_time:
+            final_email_time = datetime.now(timezone.utc).isoformat()
+
+        ref_dt = None
+        try:
+            ref_dt = datetime.fromisoformat(str(final_email_time).replace("Z", "+00:00"))
+        except Exception:
+            ref_dt = datetime.now(timezone.utc)
+
         # 5. Extract Deadline strictly from email text (do not invent default deadline if not provided)
-        deadline_iso, deadline_raw = self.parse_deadline(text)
+        deadline_iso, deadline_raw = self.parse_deadline(text, reference_dt=ref_dt)
         if not deadline_iso:
             deadline_iso = None
             deadline_raw = "Not given"
@@ -1043,20 +1357,6 @@ class OpportunityAgent:
         clean_company = re.sub(r"[^\w\s]", "", company).replace(" ", "_")
         clean_role = re.sub(r"[^\w\s]", "", role).replace(" ", "_")
         jd_filename = f"{clean_company}_{clean_role}_JD.pdf"
-
-        # Timestamp
-        final_email_time = email_received_at
-        if not final_email_time:
-            date_m = re.search(r"^Date:\s*(.+)$", text, re.MULTILINE | re.IGNORECASE)
-            if date_m:
-                import email.utils
-                try:
-                    dt = email.utils.parsedate_to_datetime(date_m.group(1).strip())
-                    final_email_time = dt.astimezone(timezone.utc).isoformat()
-                except Exception:
-                    pass
-        if not final_email_time:
-            final_email_time = datetime.now(timezone.utc).isoformat()
 
         clean_desc = self.clean_job_description(
             raw_text=text,

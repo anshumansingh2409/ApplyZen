@@ -10,6 +10,8 @@ import {
   Building2,
   ExternalLink,
   ChevronRight,
+  ChevronDown,
+  AlertCircle,
   Plus,
   RefreshCw,
   Trash2,
@@ -21,60 +23,12 @@ import { googleAuthClient } from '../../services/googleAuth';
 import api from '../../services/api';
 import JdPdfModal from '../../components/opportunities/JdPdfModal';
 import FormAutofillModal from '../../components/opportunities/FormAutofillModal';
-
-const formatEmailDate = (dateStr) => {
-  if (!dateStr) return null;
-  try {
-    const d = new Date(dateStr);
-    if (isNaN(d.getTime())) return null;
-    return d.toLocaleString('en-IN', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: true
-    });
-  } catch {
-    return null;
-  }
-};
-
-const getTimeLeftInfo = (deadlineStr) => {
-  if (!deadlineStr || deadlineStr === 'Not given') {
-    return { label: 'Time Left: Not given', isClosed: false, isMissing: true };
-  }
-  let target = null;
-  try {
-    const parsed = new Date(deadlineStr);
-    if (!isNaN(parsed.getTime())) {
-      target = parsed;
-    }
-  } catch {}
-
-  if (!target) {
-    return { label: 'Time Left: Not given', isClosed: false, isMissing: true };
-  }
-  const now = new Date();
-  const diffMs = target.getTime() - now.getTime();
-  if (diffMs <= 0) {
-    return { label: 'Registration Closed', isClosed: true, isMissing: false };
-  }
-  const diffSec = Math.floor(diffMs / 1000);
-  const diffMin = Math.floor(diffSec / 60);
-  const diffHours = Math.floor(diffMin / 60);
-  const diffDays = Math.floor(diffHours / 24);
-
-  if (diffDays > 0) {
-    const remHours = diffHours % 24;
-    return { label: `Time Left: ${diffDays}d ${remHours}h`, isClosed: false, isMissing: false };
-  } else if (diffHours > 0) {
-    const remMin = diffMin % 60;
-    return { label: `Time Left: ${diffHours}h ${remMin}m`, isClosed: false, isMissing: false };
-  } else {
-    return { label: `Time Left: ${Math.max(1, diffMin)}m`, isClosed: false, isMissing: false };
-  }
-};
+import {
+  getTimeLeftInfo,
+  useLiveNow,
+  formatShortEmailDate,
+  formatDeadlineLabel,
+} from '../../utils/timeLeft';
 
 const isAdmitCardOpp = (opp) => {
   if (!opp) return false;
@@ -130,6 +84,10 @@ export default function OpportunitiesPage() {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [showCustomDate, setShowCustomDate] = useState(false);
+  const PAGE_SIZE = 12;
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const nowMs = useLiveNow(1000);
+  const [gmailNeedsReconnect, setGmailNeedsReconnect] = useState(false);
   const [selectedJdOpp, setSelectedJdOpp] = useState(null);
   const [autofillOpp, setAutofillOpp] = useState(null);
   const [userProfile, setUserProfile] = useState(null);
@@ -185,13 +143,34 @@ export default function OpportunitiesPage() {
   useEffect(() => {
     fetchOpps();
 
-    // Trigger instant background sync on page mount
-    opportunityService.syncEmails('all').then(() => fetchOpps(false)).catch(() => {});
+    const checkStatusAndSync = async () => {
+      try {
+        const st = await api.get('/integrations/status').catch(() => null);
+        if (st?.data?.gmail?.needs_reconnect) {
+          setGmailNeedsReconnect(true);
+        } else if (st?.data?.gmail?.connected) {
+          setGmailNeedsReconnect(false);
+        }
+        const res = await opportunityService.syncEmails('all', 500);
+        if (res?.gmail?.needs_reconnect || res?.needs_reconnect) {
+          setGmailNeedsReconnect(true);
+        }
+        await fetchOpps(false);
+      } catch {}
+    };
 
-    // Real-time polling every 5 seconds so newly arrived emails reflect within seconds
-    const interval = setInterval(() => {
+    // Instant sync check on mount
+    checkStatusAndSync();
+
+    // Refresh opportunities list every 8s and listen for live updates from DashboardLayout auto-sync
+    const listInterval = setInterval(() => {
       fetchOpps(false);
-    }, 5000);
+    }, 8000);
+
+    const onOppsUpdated = () => {
+      fetchOpps(false);
+    };
+    window.addEventListener('applyzen-opportunities-updated', onOppsUpdated);
 
     const fetchProfile = async () => {
       try {
@@ -203,8 +182,16 @@ export default function OpportunitiesPage() {
     };
     fetchProfile();
 
-    return () => clearInterval(interval);
+    return () => {
+      clearInterval(listInterval);
+      window.removeEventListener('applyzen-opportunities-updated', onOppsUpdated);
+    };
   }, []);
+
+  // Reset pagination back to first batch whenever filters change
+  useEffect(() => {
+    setVisibleCount(PAGE_SIZE);
+  }, [search, roleFilter, stipendFilter, locationFilter, dateFilter, startDate, endDate]);
 
   const handleOpenFormWithAutofill = (opp) => {
     const url = opp.prefilled_url || opp.google_form_url || opp.application_url;
@@ -260,7 +247,13 @@ export default function OpportunitiesPage() {
     setSyncing(true);
     setToastMessage('');
     try {
-      const res = await opportunityService.syncEmails('all');
+      const res = await opportunityService.syncEmails('all', 500);
+      if (res?.gmail?.needs_reconnect || res?.needs_reconnect) {
+        setGmailNeedsReconnect(true);
+        setToastMessage(res?.gmail?.message || res?.message || 'Gmail session expired. Please click Reconnect Gmail Now.');
+        return;
+      }
+      setGmailNeedsReconnect(false);
       const count = res.synced_count ?? (res.gmail?.synced_count || 0) + (res.outlook?.synced_count || 0);
       const scanned = (res.gmail?.scanned_count || 0) + (res.outlook?.scanned_count || 0) || res.scanned_count || 0;
       if (count > 0) {
@@ -280,7 +273,8 @@ export default function OpportunitiesPage() {
   const handleReconnectGmail = () => {
     googleAuthClient.connectGmailInbox({
       onSuccess: async () => {
-        setToastMessage('Gmail reconnected successfully! Now syncing emails...');
+        setGmailNeedsReconnect(false);
+        setToastMessage('Gmail reconnected successfully with permanent auto-sync! Fetching latest emails...');
         await handleSyncInbox();
       },
       onError: (err) => {
@@ -388,6 +382,9 @@ export default function OpportunitiesPage() {
     return timeB - timeA;
   });
 
+  const visibleOpportunities = filtered.slice(0, visibleCount);
+  const remainingCount = Math.max(0, filtered.length - visibleOpportunities.length);
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -428,6 +425,24 @@ export default function OpportunitiesPage() {
           </button>
         </div>
       </div>
+
+      {gmailNeedsReconnect && (
+        <div className="p-3.5 rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/50 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs font-semibold flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+            <span>
+              Gmail auto-sync session expired (last synced emails stopped arriving automatically). Reconnect once to fetch all emails since 12 Nov and enable continuous background auto-reload.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={handleReconnectGmail}
+            className="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-bold text-xs shadow-xs cursor-pointer transition-colors shrink-0"
+          >
+            Reconnect Gmail Now
+          </button>
+        </div>
+      )}
 
       {toastMessage && (
         <div className={`p-3.5 rounded-xl border text-xs font-semibold flex items-center justify-between gap-3 ${
@@ -623,8 +638,9 @@ export default function OpportunitiesPage() {
       {/* Filter Summary & Count */}
       <div className="flex items-center justify-between text-xs text-gray-500 px-1">
         <span>
-          Showing <strong className="text-gray-900 font-bold">{filtered.length}</strong> of{' '}
-          <strong className="text-gray-900">{opportunities.length}</strong> opportunities
+          Showing <strong className="text-gray-900 font-bold">{visibleOpportunities.length}</strong> of{' '}
+          <strong className="text-gray-900">{filtered.length}</strong>
+          {filtered.length !== opportunities.length ? ` matching (${opportunities.length} total)` : ''} opportunities
         </span>
         {(search || roleFilter !== 'All' || stipendFilter !== 'All' || locationFilter !== 'All' || dateFilter !== 'All' || startDate || endDate) && (
           <button
@@ -671,8 +687,9 @@ export default function OpportunitiesPage() {
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
-          {filtered.map((opp) => (
+        <>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
+            {visibleOpportunities.map((opp) => (
             <div
               key={opp.id || opp._id}
               className="bg-white p-4 sm:p-6 rounded-2xl border border-gray-100 hover:border-emerald-200 shadow-2xs hover:shadow-sm transition-all space-y-4 flex flex-col justify-between min-w-0"
@@ -692,19 +709,18 @@ export default function OpportunitiesPage() {
                   {/* Right side: Time Left Badge right next to Delete Button (Match % removed) */}
                   <div className="flex items-center gap-2 shrink-0">
                     {(() => {
-                      const tl = getTimeLeftInfo(opp.deadline);
+                      const tl = getTimeLeftInfo(opp.deadline, nowMs, opp.deadline_raw);
+                      if (tl.isMissing) return null;
                       return (
                         <span
-                          className={`px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full text-[10px] sm:text-[11px] font-bold border flex items-center gap-1 shadow-2xs ${
+                          className={`px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full text-[10px] sm:text-[11px] font-bold border flex items-center gap-1 shadow-2xs tabular-nums whitespace-nowrap ${
                             tl.isClosed
                               ? 'bg-red-50 text-red-700 border-red-200'
-                              : tl.isMissing
-                              ? 'bg-gray-50 text-gray-600 border-gray-200'
                               : 'bg-amber-50 text-amber-800 border-amber-200'
                           }`}
-                          title={tl.isClosed ? 'Registration is closed' : tl.isMissing ? 'Deadline not provided in email notice' : 'Registration time left'}
+                          title={tl.isClosed ? 'Closed' : 'Registration time left'}
                         >
-                          <Clock className={`w-3 h-3 shrink-0 ${tl.isMissing ? 'text-gray-400' : ''}`} />
+                          <Clock className="w-3 h-3 shrink-0" />
                           <span>{tl.label}</span>
                         </span>
                       );
@@ -729,11 +745,11 @@ export default function OpportunitiesPage() {
                     <button
                       type="button"
                       onClick={() => handleOpenFormWithAutofill(opp)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 font-semibold text-[10px] sm:text-xs transition-colors cursor-pointer shadow-2xs"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 font-semibold text-[10px] sm:text-xs transition-colors cursor-pointer shadow-2xs whitespace-nowrap"
                       title={opp.prefilled_url ? "Open pre-filled Google Form (fields populated from Career Ground Truth)" : "Open Google Form"}
                     >
-                      <span className="text-[10px]">📝</span>
-                      <span>{opp.prefilled_url ? 'Google Form (Pre-filled)' : 'Google Form'}</span>
+                      <span className="text-[10px] shrink-0">📝</span>
+                      <span>Google Form</span>
                       <ExternalLink className="w-2.5 h-2.5 text-purple-500 shrink-0" />
                     </button>
                   )}
@@ -754,10 +770,10 @@ export default function OpportunitiesPage() {
                     <button
                       type="button"
                       onClick={() => handleAcceptOpp(opp)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10px] sm:text-xs transition-colors cursor-pointer shadow-2xs"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-semibold text-[10px] sm:text-xs transition-colors cursor-pointer shadow-2xs whitespace-nowrap"
                       title="AI has filled the form with Ground Truth. Click to Accept & Submit now."
                     >
-                      <Check className="w-2.5 h-2.5" />
+                      <Check className="w-2.5 h-2.5 text-emerald-600 shrink-0" />
                       <span>Accept & Submit</span>
                     </button>
                   )}
@@ -782,19 +798,19 @@ export default function OpportunitiesPage() {
                     </span>
                   )}
 
-                  {opp.source_email && (
+                  {(opp.source_email || opp.provider === 'gmail' || opp.provider === 'outlook') && (
                     <a
                       href={`https://mail.google.com/mail/u/0/#search/${encodeURIComponent(
-                        (opp.source_email.match(/<([^>]+)>/)?.[1] || opp.source_email) + ' ' + (opp.company || '')
+                        ((opp.source_email || '').match(/<([^>]+)>/)?.[1] || opp.source_email || '') + ' ' + (opp.company || '')
                       )}`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-[10px] text-gray-500 hover:text-blue-600 hover:underline max-w-[240px] truncate transition-colors py-0.5 ml-auto sm:ml-0"
-                      title={`Click to view emails in Gmail from ${opp.source_email}`}
+                      className="inline-flex items-center gap-1 text-[10px] text-gray-500 hover:text-blue-600 hover:underline max-w-[240px] truncate transition-colors py-0.5 ml-auto sm:ml-0 whitespace-nowrap"
+                      title={opp.source_email ? `Click to view email in Gmail (${opp.source_email})` : 'Click to view email in Gmail'}
                     >
                       <Mail className="w-3 h-3 text-gray-400 shrink-0" />
                       <span className="truncate">
-                        via {opp.source_email.includes('<') ? opp.source_email.split('<')[0].replace(/"/g, '').trim() || opp.source_email : opp.source_email}
+                        via {opp.provider === 'outlook' ? 'Outlook' : 'Gmail'}
                       </span>
                       <ExternalLink className="w-2.5 h-2.5 text-gray-400 shrink-0" />
                     </a>
@@ -803,23 +819,22 @@ export default function OpportunitiesPage() {
               </div>
 
               {/* Card Footer: Arrival and Form Deadline with clear gap */}
-              <div className="pt-4 border-t border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-gray-50 border border-gray-200 text-gray-700 text-[11px] font-medium">
-                    <Clock className="w-3.5 h-3.5 text-[#05603a] shrink-0" />
-                    <span>Arrival: <strong className="font-semibold text-gray-900">{formatEmailDate(opp.email_received_at || opp.email_timestamp || opp.created_at) || 'Recent'}</strong></span>
+              <div className="pt-4 border-t border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                  <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-gray-50 border border-gray-200 text-gray-700 text-[10.5px] sm:text-[11px] font-medium whitespace-nowrap">
+                    <Clock className="w-3 h-3 text-[#05603a] shrink-0" />
+                    <span>Arrival: <strong className="font-semibold text-gray-900">{formatShortEmailDate(opp.email_received_at || opp.email_timestamp || opp.created_at) || 'Recent'}</strong></span>
                   </span>
                   {(() => {
-                    const hasGiven = opp.deadline_raw && opp.deadline_raw !== 'Not given';
-                    const displayDeadline = hasGiven ? opp.deadline_raw : (opp.deadline ? formatEmailDate(opp.deadline) : 'Not given');
+                    const displayDeadline = formatDeadlineLabel(opp.deadline_raw, opp.deadline);
                     const isNotGiven = displayDeadline === 'Not given';
                     return (
-                      <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium ${
+                      <span className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10.5px] sm:text-[11px] font-medium whitespace-nowrap ${
                         isNotGiven
                           ? 'bg-gray-50 border-gray-200 text-gray-600'
                           : 'bg-amber-50 border-amber-200 text-amber-900'
                       }`}>
-                        <Calendar className={`w-3.5 h-3.5 shrink-0 ${isNotGiven ? 'text-gray-400' : 'text-amber-600'}`} />
+                        <Calendar className={`w-3 h-3 shrink-0 ${isNotGiven ? 'text-gray-400' : 'text-amber-600'}`} />
                         <span>
                           Deadline: <strong className={`font-semibold ${isNotGiven ? 'text-gray-700' : 'text-amber-950'}`}>{displayDeadline}</strong>
                         </span>
@@ -840,7 +855,24 @@ export default function OpportunitiesPage() {
               </div>
             </div>
           ))}
-        </div>
+          </div>
+
+          {remainingCount > 0 && (
+            <div className="flex flex-col items-center gap-2 pt-2 pb-4">
+              <p className="text-[11px] text-gray-500 font-medium">
+                Showing {visibleOpportunities.length} of {filtered.length} opportunities
+              </p>
+              <button
+                type="button"
+                onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white hover:bg-emerald-50 text-[#05603a] border border-emerald-200 hover:border-emerald-300 text-xs font-bold shadow-xs transition-all cursor-pointer"
+              >
+                <span>See More</span>
+                <ChevronDown className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+        </>
       )}
 
       {/* JD PDF Preview Modal */}
@@ -857,6 +889,16 @@ export default function OpportunitiesPage() {
         onClose={() => setAutofillOpp(null)}
         opportunity={autofillOpp}
         userProfile={userProfile}
+        onOpportunityUpdated={(updatedId, patch) => {
+          setOpportunities((prev) =>
+            prev.map((item) =>
+              (item.id || item._id) === updatedId ? { ...item, ...patch } : item
+            )
+          );
+          setAutofillOpp((prev) =>
+            prev && (prev.id || prev._id) === updatedId ? { ...prev, ...patch } : prev
+          );
+        }}
       />
 
       {/* Manual Ingest Modal */}

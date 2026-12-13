@@ -88,8 +88,8 @@ export const googleAuthClient = {
 
   /**
    * Connects Real Gmail Inbox for Opportunity & Email Ingestion
-   * Requests read-only Gmail access scope to fetch career and job emails.
-   * Uses GIS initTokenClient for instant browser authentication.
+   * Uses Google Identity Services Authorization Code flow (initCodeClient) so the backend
+   * receives a persistent refresh_token for continuous 24/7 automatic email syncing.
    */
   connectGmailInbox({ onSuccess, onError }) {
     const clientId = this.getClientId();
@@ -105,6 +105,42 @@ export const googleAuthClient = {
     }
 
     try {
+      if (typeof window.google.accounts.oauth2.initCodeClient === 'function') {
+        const codeClient = window.google.accounts.oauth2.initCodeClient({
+          client_id: clientId,
+          scope: 'https://www.googleapis.com/auth/gmail.readonly openid email profile',
+          ux_mode: 'popup',
+          select_account: true,
+          callback: async (codeResponse) => {
+            if (codeResponse.error || !codeResponse.code) {
+              onError?.(codeResponse.error_description || codeResponse.error || 'Google authorization was cancelled.');
+              return;
+            }
+
+            try {
+              const res = await api.post('/integrations/google/connect', {
+                code: codeResponse.code
+              });
+              window.dispatchEvent(new CustomEvent('applyzen-integration-changed'));
+              onSuccess?.(res.data);
+            } catch (backendErr) {
+              onError?.(
+                backendErr.response?.data?.detail ||
+                backendErr.response?.data?.message ||
+                'Failed to link Gmail account with ApplyZen server.'
+              );
+            }
+          },
+          error_callback: (err) => {
+            onError?.(err?.message || 'Google OAuth prompt was closed or cancelled.');
+          }
+        });
+
+        codeClient.requestCode();
+        return;
+      }
+
+      // Fallback to token client if initCodeClient is unavailable
       const client = window.google.accounts.oauth2.initTokenClient({
         client_id: clientId,
         scope: 'https://www.googleapis.com/auth/gmail.readonly openid email profile',
@@ -119,6 +155,7 @@ export const googleAuthClient = {
             const res = await api.post('/integrations/google/connect', {
               access_token: tokenResponse.access_token
             });
+            window.dispatchEvent(new CustomEvent('applyzen-integration-changed'));
             onSuccess?.(res.data);
           } catch (backendErr) {
             onError?.(

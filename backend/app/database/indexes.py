@@ -28,7 +28,20 @@ async def setup_indexes(db):
         await db.ingested_emails.create_index([("user_id", 1), ("ingested_at", -1)])
 
         # Applications
-        await db.applications.create_index([("user_id", 1), ("opportunity_id", 1)], unique=True)
+        try:
+            existing_app_indexes = await db.applications.index_information()
+            old_idx = existing_app_indexes.get("user_id_1_opportunity_id_1")
+            if old_idx and "partialFilterExpression" not in old_idx:
+                await db.applications.drop_index("user_id_1_opportunity_id_1")
+                logger.info("Dropped legacy non-partial user_id_1_opportunity_id_1 index on applications.")
+        except Exception as idx_err:
+            logger.debug(f"Index inspect note: {idx_err}")
+
+        await db.applications.create_index(
+            [("user_id", 1), ("opportunity_id", 1)],
+            unique=True,
+            partialFilterExpression={"opportunity_id": {"$type": "string"}}
+        )
         await db.applications.create_index([("status", 1)])
         await db.applications.create_index([("deadline", 1)])
 

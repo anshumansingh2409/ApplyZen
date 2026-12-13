@@ -5,116 +5,195 @@ import {
   Check,
   Zap,
   Sparkles,
-  User,
-  GraduationCap,
-  Link as LinkIcon,
   X,
   FileText,
-  AlertCircle
+  AlertCircle,
+  RefreshCw,
+  ShieldCheck,
+  Lock
 } from 'lucide-react';
+import api from '../../services/api';
 
-export default function FormAutofillModal({ isOpen, onClose, opportunity, userProfile }) {
+const resolveFallbackProfileValue = (field, userProfile) => {
+  if (!field) return '';
+  if (field.value !== undefined && field.value !== null && String(field.value).trim() !== '') {
+    return String(field.value);
+  }
+  if (!userProfile) return '';
+
+  const label = (field.field_label || field.field_name || '').toLowerCase();
+  const edu = userProfile.education?.[0] || {};
+  if (label.includes('referral') || label.includes('refferal') || label.includes('class representative') || label.includes('cr (class')) {
+    return '';
+  }
+  if (label.includes('whatsapp') || label.includes('whats app') || label.includes('mobile') || label.includes('phone') || label.includes('contact')) {
+    return userProfile.phone || '';
+  }
+  if (label.includes('mail') || label.includes('email')) {
+    return userProfile.email || '';
+  }
+  if (label === 'name' || label.includes('full name') || label.includes('candidate name')) {
+    return userProfile.full_name || `${userProfile.first_name || ''} ${userProfile.last_name || ''}`.trim();
+  }
+  if (label.includes('college') || label.includes('university') || label.includes('institute')) {
+    return edu.institution || edu.board_or_university || '';
+  }
+  if (label.includes('degree') || label.includes('course')) {
+    return edu.degree || '';
+  }
+  if (label.includes('branch') || label.includes('department') || label.includes('major') || label.includes('stream')) {
+    return edu.major || '';
+  }
+  if (label.includes('roll') || label.includes('student id')) {
+    return userProfile.roll_number || '';
+  }
+  if (label.includes('batch') || label.includes('passing')) {
+    return String(edu.graduation_year || edu.end_year || '');
+  }
+  if (label.includes('cgpa') || label.includes('gpa')) {
+    return edu.cgpa !== undefined && edu.cgpa !== null ? String(edu.cgpa) : '';
+  }
+  if (label.includes('10th') || label.includes('tenth')) {
+    return userProfile.tenth_percentage ? `${userProfile.tenth_percentage}%` : '';
+  }
+  if (label.includes('12th') || label.includes('twelfth')) {
+    return userProfile.twelfth_percentage ? `${userProfile.twelfth_percentage}%` : '';
+  }
+  if (label.includes('linkedin')) return userProfile.linkedin_url || '';
+  if (label.includes('github')) return userProfile.github_url || '';
+  return '';
+};
+
+export default function FormAutofillModal({
+  isOpen,
+  onClose,
+  opportunity,
+  userProfile,
+  onOpportunityUpdated,
+}) {
   const [copiedKey, setCopiedKey] = useState(null);
   const [scriptCopied, setScriptCopied] = useState(false);
   const [allCopied, setAllCopied] = useState(false);
+  const [inspecting, setInspecting] = useState(false);
+  const [inspectError, setInspectError] = useState('');
+
+  const [formFields, setFormFields] = useState([]);
+  const [formTitle, setFormTitle] = useState('');
+  const [formSource, setFormSource] = useState('');
+  const [prefilledUrl, setPrefilledUrl] = useState('');
+
+  const oppId = opportunity?.id || opportunity?._id;
+  const company = opportunity?.company || 'Hiring Organization';
+  const role = opportunity?.role || 'Software Engineer';
+
+  const runLiveInspection = async (forceRescan = false) => {
+    if (!oppId) return;
+    try {
+      setInspecting(true);
+      setInspectError('');
+      const res = await api.post(`/opportunities/${oppId}/inspect-form`);
+      const data = res.data || {};
+      if (data.success) {
+        const nextFields = (data.form_fields || []).map((f, idx) => ({
+          ...f,
+          _key: `${f.entry_id || f.field_name || 'field'}_${idx}`,
+          value: resolveFallbackProfileValue(f, userProfile),
+        }));
+        setFormFields(nextFields);
+        if (data.form_title) setFormTitle(data.form_title);
+        if (data.form_source) setFormSource(data.form_source);
+        if (data.prefilled_url) setPrefilledUrl(data.prefilled_url);
+        if (onOpportunityUpdated) {
+          onOpportunityUpdated(oppId, {
+            form_fields: data.form_fields || [],
+            form_title: data.form_title,
+            form_source: data.form_source,
+            prefilled_url: data.prefilled_url,
+          });
+        }
+      } else if (forceRescan) {
+        setInspectError(data.message || 'Could not inspect this link.');
+      }
+    } catch (err) {
+      console.error('Failed to inspect form fields:', err);
+      if (forceRescan) {
+        setInspectError('Failed to inspect form link. Showing available fields.');
+      }
+    } finally {
+      setInspecting(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!isOpen || !opportunity) return;
+
+    const existingFields = Array.isArray(opportunity.form_fields) ? opportunity.form_fields : [];
+    const mappedExisting = existingFields.map((f, idx) => ({
+      ...f,
+      _key: `${f.entry_id || f.field_name || 'field'}_${idx}`,
+      value: resolveFallbackProfileValue(f, userProfile),
+    }));
+
+    setFormFields(mappedExisting);
+    setFormTitle(opportunity.form_title || `${company} Registration Form`);
+    setFormSource(opportunity.form_source || '');
+    setPrefilledUrl(opportunity.prefilled_url || opportunity.google_form_url || opportunity.application_url || '');
+    setInspectError('');
+
+    // Auto-inspect live link if form_source was not recorded yet or no fields are cached
+    const hasLink = Boolean(opportunity.google_form_url || opportunity.application_url);
+    if (hasLink && (!opportunity.form_source || existingFields.length === 0)) {
+      runLiveInspection(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, oppId]);
 
   if (!isOpen || !opportunity) return null;
 
-  const formUrl = opportunity.prefilled_url || opportunity.google_form_url || opportunity.application_url;
-  const company = opportunity.company || 'Hiring Organization';
-  const role = opportunity.role || 'Software Engineer';
+  const activeUrl = prefilledUrl || opportunity.prefilled_url || opportunity.google_form_url || opportunity.application_url;
 
-  // Extract academic values from userProfile
-  const edu = userProfile?.education?.[0] || {};
-  const fullName = userProfile?.full_name || `${userProfile?.first_name || 'Anshuman'} ${userProfile?.last_name || 'Singh'}`.trim();
-  const email = userProfile?.email || 'anshumansingh2409@gmail.com';
-  const phone = userProfile?.phone || '+91 9876543210';
-  const college = edu.institution || edu.board_or_university || '';
-  const degree = edu.degree || 'B.Tech';
-  const branch = edu.major || 'Computer Science & Engineering';
-  const batch = edu.graduation_year || 2027;
-  const cgpa = edu.cgpa || 8.85;
-  const rollNo = userProfile?.roll_number || '23010101001';
-  const tenth = userProfile?.tenth_percentage ? `${userProfile.tenth_percentage}%` : '92.4%';
-  const twelfth = userProfile?.twelfth_percentage ? `${userProfile.twelfth_percentage}%` : '89.6%';
-  const gender = userProfile?.gender || 'Male';
-  const location = userProfile?.city ? `${userProfile.city}, ${userProfile.state || 'UP'}` : 'Greater Noida, Uttar Pradesh';
-  const linkedin = userProfile?.linkedin_url || 'https://www.linkedin.com/in/anshumansingh';
-  const github = userProfile?.github_url || 'https://github.com/anshumansingh2409';
-
-  const fields = [
-    { key: 'name', label: 'Full Name', value: fullName, category: 'Personal' },
-    { key: 'email', label: 'College / Primary Email', value: email, category: 'Personal' },
-    { key: 'phone', label: 'Mobile / WhatsApp Number', value: phone, category: 'Personal' },
-    { key: 'gender', label: 'Gender', value: gender, category: 'Personal' },
-    { key: 'college', label: 'College / University Name', value: college, category: 'Academic' },
-    { key: 'degree', label: 'Degree / Course', value: degree, category: 'Academic' },
-    { key: 'branch', label: 'Branch / Specialization', value: branch, category: 'Academic' },
-    { key: 'roll', label: 'Admission / University Roll No.', value: rollNo, category: 'Academic' },
-    { key: 'batch', label: 'Passing Out Batch', value: String(batch), category: 'Academic' },
-    { key: 'cgpa', label: 'Current CGPA', value: String(cgpa), category: 'Academic' },
-    { key: 'tenth', label: '10th Percentage / Score', value: tenth, category: 'Academic' },
-    { key: 'twelfth', label: '12th Percentage / Score', value: twelfth, category: 'Academic' },
-    { key: 'backlogs', label: 'Active Backlogs', value: '0 (None)', category: 'Academic' },
-    { key: 'location', label: 'Current City / Location', value: location, category: 'Other' },
-    { key: 'linkedin', label: 'LinkedIn Profile URL', value: linkedin, category: 'Links' },
-    { key: 'github', label: 'GitHub Profile URL', value: github, category: 'Links' }
-  ];
+  const handleFieldValueChange = (key, nextVal) => {
+    setFormFields((prev) =>
+      prev.map((f) => (f._key === key ? { ...f, value: nextVal } : f))
+    );
+  };
 
   const handleCopy = (key, text) => {
+    if (!text) return;
     navigator.clipboard.writeText(text);
     setCopiedKey(key);
     setTimeout(() => setCopiedKey(null), 2000);
   };
 
   const handleCopyAll = () => {
-    const textBlock = fields.map((f) => `${f.label}: ${f.value}`).join('\n');
+    const filled = formFields.filter((f) => String(f.value || '').trim() !== '');
+    const textBlock = filled.map((f) => `${f.field_label || f.field_name}: ${f.value}`).join('\n');
     navigator.clipboard.writeText(textBlock);
     setAllCopied(true);
     setTimeout(() => setAllCopied(false), 2200);
   };
 
   const generateAutofillScript = () => {
+    const entries = formFields
+      .filter((f) => String(f.value || '').trim() !== '')
+      .map((f) => ({
+        label: (f.field_label || f.field_name || '').toLowerCase(),
+        entryId: f.entry_id || '',
+        value: String(f.value),
+      }));
+
     return `javascript:(function(){
-  const data = {
-    "name": "${fullName}",
-    "full name": "${fullName}",
-    "candidate name": "${fullName}",
-    "email": "${email}",
-    "phone": "${phone}",
-    "mobile": "${phone}",
-    "whatsapp": "${phone}",
-    "college": "${college}",
-    "university": "${college}",
-    "institute": "${college}",
-    "roll": "${rollNo}",
-    "admission": "${rollNo}",
-    "registration": "${rollNo}",
-    "degree": "${degree}",
-    "course": "${degree}",
-    "branch": "${branch}",
-    "specialization": "${branch}",
-    "department": "${branch}",
-    "batch": "${batch}",
-    "passing year": "${batch}",
-    "passout": "${batch}",
-    "cgpa": "${cgpa}",
-    "gpa": "${cgpa}",
-    "10th": "${tenth}",
-    "12th": "${twelfth}",
-    "backlog": "0",
-    "gender": "${gender}",
-    "linkedin": "${linkedin}",
-    "github": "${github}"
-  };
+  const fields = ${JSON.stringify(entries)};
   let filledCount = 0;
-  const elements = document.querySelectorAll('input[type=text], input[type=email], input[type=tel], input[type=number], textarea');
-  elements.forEach(el => {
-    const container = el.closest('div[role=listitem]') || el.closest('.freebirdFormviewerViewNumberedItemContainer') || el.parentElement;
+  const inputs = document.querySelectorAll('input[type=text], input[type=email], input[type=tel], input[type=number], input[type=url], textarea, select');
+  inputs.forEach(el => {
+    const nameAttr = (el.getAttribute('name') || '').toLowerCase();
+    const container = el.closest('div[role=listitem]') || el.closest('.freebirdFormviewerViewNumberedItemContainer') || el.closest('label') || el.parentElement;
     const txt = ((container ? container.innerText : '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.placeholder || '')).toLowerCase();
-    for (const [k, v] of Object.entries(data)) {
-      if (txt.includes(k) && !el.value) {
-        el.value = v;
+    for (const item of fields) {
+      const matched = (item.entryId && nameAttr === item.entryId.toLowerCase()) || (item.label && txt.includes(item.label));
+      if (matched && !el.value) {
+        el.value = item.value;
         el.dispatchEvent(new Event('input', { bubbles: true }));
         el.dispatchEvent(new Event('change', { bubbles: true }));
         filledCount++;
@@ -122,7 +201,7 @@ export default function FormAutofillModal({ isOpen, onClose, opportunity, userPr
       }
     }
   });
-  alert('applyZen Auto-Filled ' + filledCount + ' fields from your Career Background!');
+  alert('ApplyZen Auto-Filled ' + filledCount + ' fields for this form!');
 })();`;
   };
 
@@ -132,32 +211,51 @@ export default function FormAutofillModal({ isOpen, onClose, opportunity, userPr
     setTimeout(() => setScriptCopied(false), 2500);
   };
 
+  const isLiveScraped = formSource === 'live_google_form' || formSource === 'live_html_form';
+  const isClosedForm = formSource === 'form_closed';
+  const isDirectLink = formSource === 'external_link';
+  const isAuthRestricted = formSource === 'auth_restricted';
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/75 backdrop-blur-xs animate-in fade-in duration-200">
       <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[92vh] flex flex-col overflow-hidden border border-gray-200">
         {/* Header */}
-        <div className="px-5 py-4 border-b border-gray-100 bg-gradient-to-r from-purple-50 via-white to-emerald-50/50 flex items-center justify-between">
-          <div className="flex items-center gap-3">
+        <div className="px-5 py-4 border-b border-gray-100 bg-gradient-to-r from-purple-50 via-white to-emerald-50/50 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-xl bg-purple-600 text-white flex items-center justify-center shadow-md shadow-purple-200 shrink-0">
               <Zap className="w-5 h-5 text-amber-300" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-base sm:text-lg font-black text-gray-900 tracking-tight">
-                  Google Form Auto-Fill Copilot
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-base sm:text-lg font-black text-gray-900 tracking-tight truncate">
+                  Form Auto-Fill Copilot
                 </h2>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 text-purple-800 border border-purple-200 uppercase tracking-wider">
-                  Career Background
-                </span>
+                {isLiveScraped && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 uppercase tracking-wider">
+                    <ShieldCheck className="w-3 h-3" />
+                    <span>Live Link ({formFields.length} Fields)</span>
+                  </span>
+                )}
+                {isAuthRestricted && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200 uppercase tracking-wider">
+                    <Lock className="w-3 h-3" />
+                    <span>Login Required ({formFields.length} Matched)</span>
+                  </span>
+                )}
+                {!isLiveScraped && !isAuthRestricted && formFields.length > 0 && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 text-purple-800 border border-purple-200 uppercase tracking-wider">
+                    {formFields.length} Form Fields
+                  </span>
+                )}
               </div>
-              <p className="text-xs text-gray-500 font-medium">
-                {company} • {role}
+              <p className="text-xs text-gray-500 font-medium truncate mt-0.5">
+                {company} • {formTitle && formTitle !== `${company} Registration Form` ? formTitle : role}
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition-colors cursor-pointer"
+            className="p-1.5 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition-colors cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
@@ -165,16 +263,30 @@ export default function FormAutofillModal({ isOpen, onClose, opportunity, userPr
 
         {/* Content Body */}
         <div className="p-4 sm:p-6 overflow-y-auto space-y-4 text-left">
-          {/* Quick Action Top Bar: Open Form & 1-Click Script */}
+          {/* Quick Action Top Bar: Open Form & Re-scan & 1-Click Script */}
           <div className="p-3.5 rounded-xl bg-purple-50/70 border border-purple-200/80 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2 text-xs text-purple-950 font-medium">
+            <div className="flex items-center gap-2 text-xs text-purple-950 font-medium min-w-0">
               <Sparkles className="w-4 h-4 text-purple-600 shrink-0" />
-              <span>Official Registration Form is ready in new tab.</span>
+              <span className="truncate">
+                {inspecting
+                  ? 'Inspecting requested fields from this link...'
+                  : 'Only fields asked in this specific link are shown below.'}
+              </span>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
-              {formUrl && (
+            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+              <button
+                type="button"
+                onClick={() => runLiveInspection(true)}
+                disabled={inspecting || !oppId}
+                className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-white hover:bg-gray-100 text-gray-700 border border-gray-200 text-xs font-semibold transition-all cursor-pointer disabled:opacity-50"
+                title="Re-scan form link for live questions"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${inspecting ? 'animate-spin text-purple-600' : ''}`} />
+                <span>Re-scan</span>
+              </button>
+              {activeUrl && (
                 <a
-                  href={formUrl}
+                  href={activeUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-purple-700 hover:bg-purple-800 text-white text-xs font-bold transition-all shadow-xs"
@@ -183,164 +295,150 @@ export default function FormAutofillModal({ isOpen, onClose, opportunity, userPr
                   <ExternalLink className="w-3.5 h-3.5" />
                 </a>
               )}
-              <button
-                onClick={handleCopyScript}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-purple-100/60 text-purple-900 border border-purple-300 text-xs font-bold transition-all shadow-2xs cursor-pointer"
-                title="Copies a 1-click script to run in Chrome console or bookmarklet"
-              >
-                {scriptCopied ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 text-emerald-600" />
-                    <span className="text-emerald-700 font-semibold">Script Copied!</span>
-                  </>
-                ) : (
-                  <>
-                    <Zap className="w-3.5 h-3.5 text-amber-500" />
-                    <span>Copy 1-Click Script</span>
-                  </>
-                )}
-              </button>
+              {formFields.length > 0 && (
+                <button
+                  onClick={handleCopyScript}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-purple-100/60 text-purple-900 border border-purple-300 text-xs font-bold transition-all shadow-2xs cursor-pointer"
+                  title="Copies a 1-click script to fill this form's exact questions"
+                >
+                  {scriptCopied ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                      <span className="text-emerald-700 font-semibold">Script Copied!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Zap className="w-3.5 h-3.5 text-amber-500" />
+                      <span>Copy 1-Click Script</span>
+                    </>
+                  )}
+                </button>
+              )}
             </div>
           </div>
 
-          {/* Quick Hint */}
-          <div className="flex items-start gap-2 text-[11px] text-gray-500 bg-gray-50 p-2.5 rounded-lg border border-gray-200">
-            <AlertCircle className="w-3.5 h-3.5 text-gray-400 shrink-0 mt-0.5" />
-            <span>
-              Click on any field below to instant-copy, or use <strong>"Copy All Information"</strong> to paste into the form. All data is sourced directly from your verified <strong>Career Profile</strong>.
-            </span>
-          </div>
+          {inspectError && (
+            <div className="flex items-start gap-2 text-xs text-amber-800 bg-amber-50 p-2.5 rounded-lg border border-amber-200">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{inspectError}</span>
+            </div>
+          )}
 
-          {/* Grid of Fields by Category */}
-          <div className="space-y-3">
-            {/* Academic Ground Truth */}
+          {isAuthRestricted && (
+            <div className="flex items-start gap-2 text-[11px] text-amber-900 bg-amber-50/70 p-2.5 rounded-lg border border-amber-200">
+              <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+              <span>
+                This Google Form restricts external access until you sign in with your college Google account in browser. Below are the fields matched specifically to this notice.
+              </span>
+            </div>
+          )}
+
+          {inspecting && formFields.length === 0 ? (
+            <div className="py-10 text-center text-gray-500 space-y-2">
+              <RefreshCw className="w-6 h-6 animate-spin text-purple-600 mx-auto" />
+              <p className="text-xs font-semibold">Scanning registration link for exact questions...</p>
+            </div>
+          ) : isClosedForm ? (
+            <div className="py-8 px-4 text-center rounded-xl bg-red-50/70 border border-red-200 space-y-2">
+              <AlertCircle className="w-7 h-7 text-red-600 mx-auto" />
+              <p className="text-sm font-bold text-red-900">Registration Form Closed</p>
+              <p className="text-xs text-red-700">
+                This form is currently not accepting responses.
+              </p>
+            </div>
+          ) : isDirectLink || formFields.length === 0 ? (
+            <div className="py-8 px-4 text-center rounded-xl bg-gray-50 border border-gray-200 space-y-2">
+              <AlertCircle className="w-7 h-7 text-gray-500 mx-auto" />
+              <p className="text-sm font-bold text-gray-900">
+                {isDirectLink ? 'Direct Join / Portal Link' : 'No Form Fields Detected'}
+              </p>
+              <p className="text-xs text-gray-600 max-w-md mx-auto">
+                {isDirectLink
+                  ? 'This link opens a WhatsApp group or meeting room rather than a registration form. Click "Open Form" above to open it directly.'
+                  : 'This registration portal does not expose form questions publicly. Open the link directly or click "Re-scan" to retry.'}
+              </p>
+            </div>
+          ) : (
             <div>
-              <div className="flex items-center gap-1.5 text-xs font-bold text-gray-900 uppercase tracking-wider mb-2">
-                <GraduationCap className="w-3.5 h-3.5 text-[#05603a]" />
-                <span>Academic & Campus Details</span>
+              <div className="flex items-center justify-between gap-2 mb-2.5">
+                <span className="text-xs font-bold text-gray-800 uppercase tracking-wider">
+                  Questions Asked in This Form ({formFields.length})
+                </span>
+                <span className="text-[11px] text-gray-500">
+                  Click copy or edit any value before pasting
+                </span>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {fields
-                  .filter((f) => f.category === 'Academic')
-                  .map((f) => (
-                    <div
-                      key={f.key}
-                      onClick={() => handleCopy(f.key, f.value)}
-                      className="group p-2.5 rounded-xl border border-gray-200 bg-gray-50/50 hover:bg-emerald-50/40 hover:border-emerald-300 transition-all cursor-pointer flex items-center justify-between gap-2"
-                      title="Click to copy value"
-                    >
-                      <div className="min-w-0">
-                        <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">
-                          {f.label}
-                        </span>
-                        <p className="text-xs font-semibold text-gray-900 truncate mt-0.5">
-                          {f.value}
-                        </p>
-                      </div>
-                      <button className="shrink-0 p-1.5 rounded-md text-gray-400 group-hover:text-emerald-700 transition-colors">
-                        {copiedKey === f.key ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-600" />
-                        ) : (
-                          <Copy className="w-3.5 h-3.5" />
-                        )}
-                      </button>
-                    </div>
-                  ))}
-              </div>
-            </div>
 
-            {/* Personal Details */}
-            <div className="pt-2">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-gray-900 uppercase tracking-wider mb-2">
-                <User className="w-3.5 h-3.5 text-purple-600" />
-                <span>Personal & Contact Info</span>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {fields
-                  .filter((f) => f.category === 'Personal')
-                  .map((f) => (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {formFields.map((f) => {
+                  const hasValue = String(f.value || '').trim() !== '';
+                  return (
                     <div
-                      key={f.key}
-                      onClick={() => handleCopy(f.key, f.value)}
-                      className="group p-2.5 rounded-xl border border-gray-200 bg-gray-50/50 hover:bg-purple-50/40 hover:border-purple-300 transition-all cursor-pointer flex items-center justify-between gap-2"
-                      title="Click to copy value"
+                      key={f._key}
+                      className={`group p-2.5 rounded-xl border transition-all flex items-center justify-between gap-2 ${
+                        hasValue
+                          ? 'border-gray-200 bg-gray-50/50 hover:bg-emerald-50/40 hover:border-emerald-300'
+                          : 'border-amber-200 bg-amber-50/30 hover:border-amber-300'
+                      }`}
                     >
-                      <div className="min-w-0">
-                        <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">
-                          {f.label}
-                        </span>
-                        <p className="text-xs font-semibold text-gray-900 truncate mt-0.5">
-                          {f.value}
-                        </p>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1">
+                          <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wider truncate" title={f.field_label || f.field_name}>
+                            {f.field_label || f.field_name}
+                          </span>
+                          {f.required && <span className="text-red-500 text-[10px] font-bold">*</span>}
+                        </div>
+                        <input
+                          type="text"
+                          value={f.value || ''}
+                          onChange={(e) => handleFieldValueChange(f._key, e.target.value)}
+                          placeholder={f.options?.length ? `Options: ${f.options.slice(0, 3).join(', ')}` : 'Optional / Enter value'}
+                          className="w-full bg-transparent text-xs font-semibold text-gray-900 mt-0.5 focus:outline-hidden placeholder:text-gray-400 placeholder:font-normal"
+                        />
                       </div>
-                      <button className="shrink-0 p-1.5 rounded-md text-gray-400 group-hover:text-purple-700 transition-colors">
-                        {copiedKey === f.key ? (
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(f._key, f.value)}
+                        disabled={!hasValue}
+                        className="shrink-0 p-1.5 rounded-md text-gray-400 hover:text-emerald-700 transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                        title={hasValue ? 'Click to copy value' : 'No value to copy'}
+                      >
+                        {copiedKey === f._key ? (
                           <Check className="w-3.5 h-3.5 text-emerald-600" />
                         ) : (
                           <Copy className="w-3.5 h-3.5" />
                         )}
                       </button>
                     </div>
-                  ))}
+                  );
+                })}
               </div>
             </div>
-
-            {/* Links & Profiles */}
-            <div className="pt-2">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-gray-900 uppercase tracking-wider mb-2">
-                <LinkIcon className="w-3.5 h-3.5 text-blue-600" />
-                <span>Profiles & Location</span>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {fields
-                  .filter((f) => f.category === 'Links' || f.category === 'Other')
-                  .map((f) => (
-                    <div
-                      key={f.key}
-                      onClick={() => handleCopy(f.key, f.value)}
-                      className="group p-2.5 rounded-xl border border-gray-200 bg-gray-50/50 hover:bg-blue-50/40 hover:border-blue-300 transition-all cursor-pointer flex items-center justify-between gap-2"
-                      title="Click to copy value"
-                    >
-                      <div className="min-w-0">
-                        <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">
-                          {f.label}
-                        </span>
-                        <p className="text-xs font-semibold text-gray-900 truncate mt-0.5">
-                          {f.value}
-                        </p>
-                      </div>
-                      <button className="shrink-0 p-1.5 rounded-md text-gray-400 group-hover:text-blue-700 transition-colors">
-                        {copiedKey === f.key ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-600" />
-                        ) : (
-                          <Copy className="w-3.5 h-3.5" />
-                        )}
-                      </button>
-                    </div>
-                  ))}
-              </div>
-            </div>
-          </div>
+          )}
         </div>
 
         {/* Footer */}
         <div className="px-5 py-3 border-t border-gray-100 bg-gray-50/80 flex items-center justify-between gap-3">
-          <button
-            onClick={handleCopyAll}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-gray-300 hover:bg-gray-100 text-gray-800 text-xs font-bold transition-all shadow-2xs cursor-pointer"
-          >
-            {allCopied ? (
-              <>
-                <Check className="w-4 h-4 text-emerald-600" />
-                <span className="text-emerald-700 font-bold">All Fields Copied!</span>
-              </>
-            ) : (
-              <>
-                <FileText className="w-4 h-4 text-gray-600" />
-                <span>Copy All Information</span>
-              </>
-            )}
-          </button>
+          {formFields.length > 0 ? (
+            <button
+              onClick={handleCopyAll}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-gray-300 hover:bg-gray-100 text-gray-800 text-xs font-bold transition-all shadow-2xs cursor-pointer"
+            >
+              {allCopied ? (
+                <>
+                  <Check className="w-4 h-4 text-emerald-600" />
+                  <span className="text-emerald-700 font-bold">All Fields Copied!</span>
+                </>
+              ) : (
+                <>
+                  <FileText className="w-4 h-4 text-gray-600" />
+                  <span>Copy All Information</span>
+                </>
+              )}
+            </button>
+          ) : (
+            <div />
+          )}
 
           <button
             onClick={onClose}

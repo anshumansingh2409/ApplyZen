@@ -33,6 +33,14 @@ class GmailService:
     USERINFO_ENDPOINT = "https://www.googleapis.com/oauth2/v3/userinfo"
     GMAIL_API_BASE = "https://gmail.googleapis.com/gmail/v1/users/me"
 
+    def __init__(self):
+        self._sync_locks: Dict[str, asyncio.Lock] = {}
+
+    def _get_lock(self, user_id: str) -> asyncio.Lock:
+        if user_id not in self._sync_locks:
+            self._sync_locks[user_id] = asyncio.Lock()
+        return self._sync_locks[user_id]
+
     async def connect_with_app_password(self, user_id: str, email_address: str, app_password: str) -> Dict[str, Any]:
         """
         Validates Gmail credentials via IMAP SSL and saves the connection.
@@ -75,6 +83,8 @@ class GmailService:
             "account_name": clean_email.split("@")[0],
             "app_password": clean_pwd,
             "is_active": True,
+            "needs_reconnect": False,
+            "auth_error": None,
             "connected_at": now_iso,
             "last_synced": now_iso,
             "updated_at": now_iso
@@ -119,6 +129,9 @@ class GmailService:
         now_iso = datetime.now(timezone.utc).isoformat()
         expires_at = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
 
+        existing = await db.oauth_connections.find_one({"user_id": user_id, "provider": "gmail"})
+        effective_refresh = refresh_token or (existing.get("refresh_token") if existing else None)
+
         conn_data = {
             "user_id": user_id,
             "provider": "gmail",
@@ -126,9 +139,11 @@ class GmailService:
             "account_email": email,
             "account_name": name,
             "access_token": clean_token,
-            "refresh_token": refresh_token,
+            "refresh_token": effective_refresh,
             "token_expires_at": expires_at,
             "is_active": True,
+            "needs_reconnect": False,
+            "auth_error": None,
             "connected_at": now_iso,
             "last_synced": now_iso,
             "updated_at": now_iso
@@ -196,19 +211,23 @@ class GmailService:
         logger.info(f"Disconnected Gmail for user {user_id}, deleted {res.deleted_count} connection docs")
         return {"success": True, "provider": "gmail", "connected": False}
 
-    async def get_valid_access_token(self, conn: dict) -> str:
+    async def get_valid_access_token(self, conn: dict, force_refresh: bool = False) -> Optional[str]:
         """
-        Returns existing access token or refreshes it if expired and refresh_token is present.
+        Returns existing access token or refreshes it proactively before expiry when refresh_token is present.
+        Returns None if expired and cannot be refreshed.
         """
         access_token = conn.get("access_token")
         refresh_token = conn.get("refresh_token")
         expires_at_str = conn.get("token_expires_at")
 
-        is_expired = False
-        if expires_at_str:
+        is_expired = force_refresh
+        if not is_expired and expires_at_str:
             try:
-                exp_dt = datetime.fromisoformat(expires_at_str)
-                if datetime.now(timezone.utc) >= exp_dt:
+                exp_dt = datetime.fromisoformat(str(expires_at_str).replace("Z", "+00:00"))
+                if exp_dt.tzinfo is None:
+                    exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+                # Refresh 5 minutes early to ensure continuous zero-downtime syncing
+                if datetime.now(timezone.utc) >= exp_dt - timedelta(minutes=5):
                     is_expired = True
             except Exception:
                 pass
@@ -226,16 +245,31 @@ class GmailService:
                     if resp.status_code == 200:
                         new_tokens = resp.json()
                         new_acc = new_tokens.get("access_token")
-                        new_exp = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+                        expires_in = int(new_tokens.get("expires_in", 3600))
+                        new_exp = (datetime.now(timezone.utc) + timedelta(seconds=expires_in)).isoformat()
                         db = get_database()
+                        update_fields = {
+                            "access_token": new_acc,
+                            "token_expires_at": new_exp,
+                            "needs_reconnect": False,
+                            "auth_error": None,
+                            "updated_at": datetime.now(timezone.utc).isoformat()
+                        }
+                        if new_tokens.get("refresh_token"):
+                            update_fields["refresh_token"] = new_tokens["refresh_token"]
                         await db.oauth_connections.update_one(
                             {"_id": conn["_id"]},
-                            {"$set": {"access_token": new_acc, "token_expires_at": new_exp}}
+                            {"$set": update_fields}
                         )
+                        logger.info(f"🔄 Refreshed Gmail OAuth token for {conn.get('account_email')}")
                         return new_acc
+                    else:
+                        logger.warning(f"[GmailService] Refresh token failed ({resp.status_code}): {resp.text}")
             except Exception as e:
                 logger.error(f"Failed to refresh Google access token: {e}")
 
+        if is_expired:
+            return None
         return access_token
 
     def html_to_clean_text(self, html_content: str) -> str:
@@ -602,58 +636,6 @@ class GmailService:
                         synced_count += 1
                         continue
 
-                    # Check if this is an Interview Invitation / Technical Challenge Round
-                    is_interview, int_data = opportunity_agent.is_interview_invitation(text=body_text, subject=subject, from_addr=from_header)
-                    if is_interview:
-                        from app.database.repositories.application_repository import application_repo
-                        app_id = str(uuid.uuid4())
-                        comp_name = int_data.get("company") or "Company"
-                        role_name = int_data.get("role") or "Software Developer"
-                        round_name = int_data.get("round_name") or "Technical Challenge Round"
-                        int_date = int_data.get("interview_date") or "Scheduled"
-                        is_attended = int_data.get("is_attended", False)
-
-                        interview_app = {
-                            "_id": app_id,
-                            "user_id": user_id,
-                            "company": comp_name,
-                            "role": role_name,
-                            "round_name": round_name,
-                            "status": int_data.get("status", "INTERVIEW"),
-                            "is_interview": True,
-                            "is_attended": is_attended,
-                            "application_url": int_data.get("meeting_url"),
-                            "google_form_url": int_data.get("meeting_url"),
-                            "interview_details": int_data,
-                            "match_score": 92,
-                            "applied_date": int_date if int_date != "Scheduled" else datetime.now(timezone.utc).strftime("%d %b %Y"),
-                            "timeline": [
-                                {
-                                    "title": f"🎙️ {round_name} {'Completed / Attended' if is_attended else 'Scheduled'}",
-                                    "description": f"Round: {round_name}. Scheduled Date: {int_date}. Company: {comp_name}.",
-                                    "status_tag": int_data.get("status", "INTERVIEW"),
-                                    "timestamp": datetime.now(timezone.utc).isoformat()
-                                }
-                            ],
-                            "created_at": datetime.now(timezone.utc).isoformat(),
-                            "updated_at": datetime.now(timezone.utc).isoformat()
-                        }
-                        await application_repo.create(interview_app)
-                        await db.ingested_emails.update_one(
-                            {"user_id": user_id, "message_id": msg_id},
-                            {"$set": {
-                                "subject": subject,
-                                "from": from_header,
-                                "is_opportunity": False,
-                                "is_interview": True,
-                                "status": "interview_routed",
-                                "application_id": app_id,
-                                "completed_at": datetime.now(timezone.utc).isoformat()
-                            }}
-                        )
-                        synced_count += 1
-                        continue
-
                     # Strict opportunity relevance check
                     if not self._is_career_relevant(subject, body_text, from_header):
                         await db.ingested_emails.update_one(
@@ -734,10 +716,39 @@ class GmailService:
             "message": msg_text
         }
 
-    async def sync_emails(self, user_id: str, max_results: int = 15, query: Optional[str] = None) -> Dict[str, Any]:
+    async def sync_emails(self, user_id: str, max_results: int = 30, query: Optional[str] = None) -> Dict[str, Any]:
         """
         Queries user's real connected Gmail inbox (either via IMAP App Password or OAuth REST API).
+        Uses a per-user async lock to prevent duplicate overlapping syncs.
         """
+        lock = self._get_lock(user_id)
+        if lock.locked():
+            return {
+                "success": True,
+                "connected": True,
+                "provider": "gmail",
+                "synced_count": 0,
+                "scanned_count": 0,
+                "message": "Gmail sync already in progress."
+            }
+
+        async with lock:
+            return await self._sync_emails_locked(user_id=user_id, max_results=max_results, query=query)
+
+    async def _mark_needs_reconnect(self, db, conn_id: Any, reason: str):
+        try:
+            await db.oauth_connections.update_one(
+                {"_id": conn_id},
+                {"$set": {
+                    "needs_reconnect": True,
+                    "auth_error": reason,
+                    "updated_at": datetime.now(timezone.utc).isoformat()
+                }}
+            )
+        except Exception as e:
+            logger.warning(f"[GmailService] Could not flag needs_reconnect: {e}")
+
+    async def _sync_emails_locked(self, user_id: str, max_results: int = 30, query: Optional[str] = None) -> Dict[str, Any]:
         db = get_database()
         conn = await db.oauth_connections.find_one({"user_id": user_id, "provider": "gmail", "is_active": True})
         if not conn:
@@ -749,49 +760,77 @@ class GmailService:
 
         # If connected via App Password, run IMAP sync
         if conn.get("auth_type") == "app_password":
-            return await self._sync_emails_imap(user_id=user_id, conn=conn, max_results=max_results)
+            return await self._sync_emails_imap(user_id=user_id, conn=conn, max_results=max(max_results, 60))
 
         # Otherwise OAuth REST API
         access_token = await self.get_valid_access_token(conn)
         if not access_token:
+            err_msg = "Gmail session expired. Please reconnect your Gmail account to resume automatic email sync."
+            await self._mark_needs_reconnect(db, conn["_id"], err_msg)
             return {
                 "success": False,
                 "connected": False,
-                "message": "Gmail session expired. Please reconnect your Gmail account."
+                "needs_reconnect": True,
+                "account_email": conn.get("account_email"),
+                "message": err_msg
             }
 
         headers = {"Authorization": f"Bearer {access_token}"}
         # Search all recent inbox emails received since October 1st, 2026
         inbox_career_query = 'label:INBOX after:2026/09/30'
         final_query = query if query else inbox_career_query
-        effective_max = max(max_results, 60)
+        target_total = min(max(max_results, 100), 600)
+        is_full_catchup = max_results >= 100
 
         messages_list = []
         async with httpx.AsyncClient(timeout=20.0) as client:
             try:
                 list_url = f"{self.GMAIL_API_BASE}/messages"
-                params = {"maxResults": effective_max, "q": final_query}
-                resp = await client.get(list_url, headers=headers, params=params)
-                if resp.status_code == 200:
-                    data = resp.json()
-                    messages_list = data.get("messages", [])
-                elif resp.status_code in [401, 403]:
-                    return {
-                        "success": False,
-                        "connected": False,
-                        "message": "Google permission expired or revoked. Please reconnect your Gmail account."
-                    }
-                else:
-                    return {
-                        "success": False,
-                        "connected": True,
-                        "message": f"Gmail API error ({resp.status_code}). Please try again."
-                    }
+                page_token = None
+                while len(messages_list) < target_total:
+                    page_size = min(100, target_total - len(messages_list))
+                    params = {"maxResults": page_size, "q": final_query}
+                    if page_token:
+                        params["pageToken"] = page_token
+
+                    resp = await client.get(list_url, headers=headers, params=params)
+                    if resp.status_code in [401, 403] and conn.get("refresh_token"):
+                        # Force refresh once if access token was revoked/expired early
+                        new_tok = await self.get_valid_access_token(conn, force_refresh=True)
+                        if new_tok:
+                            access_token = new_tok
+                            headers = {"Authorization": f"Bearer {access_token}"}
+                            resp = await client.get(list_url, headers=headers, params=params)
+
+                    if resp.status_code == 200:
+                        data = resp.json()
+                        batch = data.get("messages", [])
+                        messages_list.extend(batch)
+                        page_token = data.get("nextPageToken")
+                        if not page_token or not batch:
+                            break
+                    elif resp.status_code in [401, 403]:
+                        err_msg = "Google permission expired or revoked. Please reconnect your Gmail account."
+                        await self._mark_needs_reconnect(db, conn["_id"], err_msg)
+                        return {
+                            "success": False,
+                            "connected": False,
+                            "needs_reconnect": True,
+                            "account_email": conn.get("account_email"),
+                            "message": err_msg
+                        }
+                    else:
+                        return {
+                            "success": False,
+                            "connected": True,
+                            "message": f"Gmail API error ({resp.status_code}). Please try again."
+                        }
             except Exception as e:
                 return {"success": False, "connected": True, "message": f"Network error communicating with Gmail: {e}"}
 
         scanned_count = 0
         synced_count = 0
+        consecutive_seen = 0
 
         async with httpx.AsyncClient(timeout=20.0) as client:
             for stub in messages_list:
@@ -801,7 +840,13 @@ class GmailService:
 
                 already_ingested = await db.ingested_emails.find_one({"user_id": user_id, "message_id": msg_id})
                 if already_ingested:
+                    consecutive_seen += 1
+                    # For quick 10s background polls, stop early once hitting already-seen messages.
+                    # For full catch-up scans (max_results >= 100), continue checking all pages so historical gaps (e.g. Nov 13 - Dec 5) are caught!
+                    if not is_full_catchup and consecutive_seen >= 30 and scanned_count == 0:
+                        break
                     continue
+                consecutive_seen = 0
 
                 try:
                     # Pre-claim message ingestion
@@ -820,6 +865,7 @@ class GmailService:
                     msg_url = f"{self.GMAIL_API_BASE}/messages/{msg_id}?format=full"
                     m_resp = await client.get(msg_url, headers=headers)
                     if m_resp.status_code != 200:
+                        await db.ingested_emails.delete_one({"user_id": user_id, "message_id": msg_id, "status": "processing"})
                         continue
 
                     msg_data = m_resp.json()
@@ -1001,11 +1047,12 @@ class GmailService:
                         synced_count += 1
                 except Exception as e:
                     logger.error(f"Error processing Gmail message {msg_id}: {e}")
+                    await db.ingested_emails.delete_one({"user_id": user_id, "message_id": msg_id, "status": "processing"})
 
         now_iso = datetime.now(timezone.utc).isoformat()
         await db.oauth_connections.update_one(
             {"_id": conn["_id"]},
-            {"$set": {"last_synced": now_iso}}
+            {"$set": {"last_synced": now_iso, "needs_reconnect": False, "auth_error": None}}
         )
         # Invalidate Redis opportunities cache for real-time display
         await redis_manager.delete(f"cache:opps:{user_id}")

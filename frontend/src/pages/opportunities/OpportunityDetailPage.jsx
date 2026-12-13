@@ -24,60 +24,16 @@ import api from '../../services/api';
 import JdPdfModal from '../../components/opportunities/JdPdfModal';
 import CareerGroundTruthAutofill from '../../components/opportunities/CareerGroundTruthAutofill';
 import FormAutofillModal from '../../components/opportunities/FormAutofillModal';
-
-const formatEmailDate = (dateStr) => {
-  if (!dateStr) return null;
-  try {
-    const d = new Date(dateStr);
-    if (isNaN(d.getTime())) return null;
-    return d.toLocaleString('en-IN', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: true
-    });
-  } catch {
-    return null;
-  }
-};
-
-const getTimeLeftInfo = (deadlineStr) => {
-  if (!deadlineStr) {
-    return { label: 'Time Left: Not given', isClosed: false, isMissing: true };
-  }
-  try {
-    const target = new Date(deadlineStr);
-    if (isNaN(target.getTime())) {
-      return { label: 'Time Left: Not given', isClosed: false, isMissing: true };
-    }
-    const now = new Date();
-    const diffMs = target.getTime() - now.getTime();
-    if (diffMs <= 0) {
-      return { label: 'Time Left: 0', isClosed: true, isMissing: false };
-    }
-    const diffSec = Math.floor(diffMs / 1000);
-    const diffMin = Math.floor(diffSec / 60);
-    const diffHours = Math.floor(diffMin / 60);
-    const diffDays = Math.floor(diffHours / 24);
-
-    if (diffDays > 0) {
-      const remHours = diffHours % 24;
-      return { label: `Time Left: ${diffDays}d ${remHours}h`, isClosed: false, isMissing: false };
-    } else if (diffHours > 0) {
-      const remMin = diffMin % 60;
-      return { label: `Time Left: ${diffHours}h ${remMin}m`, isClosed: false, isMissing: false };
-    } else {
-      return { label: `Time Left: ${Math.max(1, diffMin)}m`, isClosed: false, isMissing: false };
-    }
-  } catch {
-    return { label: 'Time Left: Not given', isClosed: false, isMissing: true };
-  }
-};
+import {
+  getTimeLeftInfo,
+  useLiveNow,
+  formatShortEmailDate,
+  formatDeadlineLabel,
+} from '../../utils/timeLeft';
 
 export default function OpportunityDetailPage() {
   const { id } = useParams();
+  const nowMs = useLiveNow(1000);
   const [opportunity, setOpportunity] = useState(null);
   const [loading, setLoading] = useState(true);
   const [showJdModal, setShowJdModal] = useState(false);
@@ -194,16 +150,17 @@ export default function OpportunityDetailPage() {
         </div>
 
         <div className="flex items-center gap-3 sm:gap-4 shrink-0 flex-wrap">
-          {/* Time Left Status Pill */}
+          {/* Time Left Status Pill (hidden when no deadline is given) */}
           {(() => {
-            const tl = getTimeLeftInfo(opportunity.deadline);
+            const tl = getTimeLeftInfo(opportunity.deadline, nowMs, opportunity.deadline_raw);
+            if (tl.isMissing) return null;
             return (
               <div className={`px-3 py-1.5 rounded-xl border text-right shadow-2xs ${
-                tl.isClosed ? 'bg-red-50 border-red-200' : tl.isMissing ? 'bg-gray-50 border-gray-200' : 'bg-amber-50 border-amber-200'
+                tl.isClosed ? 'bg-red-50 border-red-200' : 'bg-amber-50 border-amber-200'
               }`}>
                 <span className="text-[10px] uppercase font-bold text-gray-400 block tracking-wider">Registration Status</span>
-                <span className={`text-sm font-black flex items-center gap-1 mt-0.5 justify-end ${
-                  tl.isClosed ? 'text-red-700' : tl.isMissing ? 'text-gray-600' : 'text-amber-900'
+                <span className={`text-sm font-black flex items-center gap-1 mt-0.5 justify-end tabular-nums ${
+                  tl.isClosed ? 'text-red-700' : 'text-amber-900'
                 }`}>
                   <Clock className="w-3.5 h-3.5 shrink-0" />
                   <span>{tl.label}</span>
@@ -303,9 +260,9 @@ export default function OpportunityDetailPage() {
                 type="button"
                 onClick={handleAcceptOpportunity}
                 disabled={submitting}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-bold text-xs shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
               >
-                <Check className="w-3.5 h-3.5" />
+                <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                 <span>{submitting ? 'Submitting...' : (opportunity.status === 'AUTO_READY' ? 'Submit Now' : 'Accept & Submit Application')}</span>
               </button>
             )}
@@ -505,7 +462,7 @@ export default function OpportunityDetailPage() {
             <span className="text-gray-400 block font-semibold text-[10px] uppercase tracking-wider">Mail Arrival Time</span>
             <span className="font-bold text-emerald-900 flex items-center gap-1.5 mt-1">
               <Clock className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>{formatEmailDate(opportunity.email_received_at || opportunity.email_timestamp || opportunity.created_at)}</span>
+              <span>{formatShortEmailDate(opportunity.email_received_at || opportunity.email_timestamp || opportunity.created_at) || 'Recent'}</span>
             </span>
           </div>
 
@@ -515,7 +472,7 @@ export default function OpportunityDetailPage() {
             <span className="font-bold flex items-center gap-1.5 mt-1 text-amber-950">
               <Calendar className="w-4 h-4 text-amber-600 shrink-0" />
               <span>
-                {opportunity.deadline_raw || (opportunity.deadline ? formatEmailDate(opportunity.deadline) : 'Not given') || 'Not given'}
+                {formatDeadlineLabel(opportunity.deadline_raw, opportunity.deadline)}
               </span>
             </span>
           </div>
@@ -572,6 +529,9 @@ export default function OpportunityDetailPage() {
         onClose={() => setShowAutofillModal(false)}
         opportunity={opportunity}
         userProfile={userProfile}
+        onOpportunityUpdated={(_, patch) => {
+          setOpportunity((prev) => (prev ? { ...prev, ...patch } : prev));
+        }}
       />
     </div>
   );

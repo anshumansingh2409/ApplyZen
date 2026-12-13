@@ -34,8 +34,8 @@ export default function DashboardPage() {
     const fetchData = async () => {
       try {
         const [opps, apps, prof] = await Promise.all([
-          opportunityService.list().catch(() => []),
-          applicationService.list().catch(() => []),
+          opportunityService.list().catch(() => null),
+          applicationService.list().catch(() => null),
           profileService.getProfile().catch(() => null)
         ]);
 
@@ -43,37 +43,50 @@ export default function DashboardPage() {
           setProfileStats(calculateProfileCompletion(prof));
         }
 
-        // Deduplicate opportunities
-        const dedupedOpps = [];
-        const seenOpps = new Set();
-        for (const o of (opps || [])) {
-          const idKey = o.id || o._id;
-          const msgKey = o.provider_message_id ? `msg_${o.provider_message_id}` : null;
-          const comp = (o.company || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-          const role = (o.role || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-          const jobKey = comp && role ? `job_${comp}_${role}` : null;
-          if (seenOpps.has(idKey) || (msgKey && seenOpps.has(msgKey)) || (jobKey && seenOpps.has(jobKey))) continue;
-          seenOpps.add(idKey);
-          if (msgKey) seenOpps.add(msgKey);
-          if (jobKey) seenOpps.add(jobKey);
-          dedupedOpps.push(o);
+        if (Array.isArray(opps)) {
+          const dedupedOpps = [];
+          const seenOpps = new Set();
+          for (const o of opps) {
+            const idKey = o.id || o._id;
+            const msgKey = o.provider_message_id ? `msg_${o.provider_message_id}` : null;
+            const comp = (o.company || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+            const role = (o.role || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+            const jobKey = comp && role ? `job_${comp}_${role}` : null;
+            if (seenOpps.has(idKey) || (msgKey && seenOpps.has(msgKey)) || (jobKey && seenOpps.has(jobKey))) continue;
+            seenOpps.add(idKey);
+            if (msgKey) seenOpps.add(msgKey);
+            if (jobKey) seenOpps.add(jobKey);
+            dedupedOpps.push(o);
+          }
+          dedupedOpps.sort((a, b) => {
+            const tA = new Date(a.email_received_at || a.email_timestamp || a.created_at || 0).getTime();
+            const tB = new Date(b.email_received_at || b.email_timestamp || b.created_at || 0).getTime();
+            return tB - tA;
+          });
+          setOpportunities(dedupedOpps);
         }
-        setOpportunities(dedupedOpps);
 
-        // Deduplicate applications
-        const dedupedApps = [];
-        const seenApps = new Set();
-        for (const a of (apps || [])) {
-          const idKey = a.id || a._id;
-          const comp = (a.company || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-          const role = (a.role || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-          const appKey = comp && role ? `${comp}_${role}` : idKey;
-          if (seenApps.has(idKey) || seenApps.has(appKey)) continue;
-          seenApps.add(idKey);
-          seenApps.add(appKey);
-          dedupedApps.push(a);
+        if (Array.isArray(apps)) {
+          const dedupedApps = [];
+          const seenApps = new Set();
+          for (const a of apps) {
+            const idKey = a.id || a._id;
+            const comp = (a.company || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+            const role = (a.role || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+            const round = (a.round_name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+            const appKey = comp && role ? `${comp}_${role}_${round}` : idKey;
+            if (seenApps.has(idKey) || seenApps.has(appKey)) continue;
+            seenApps.add(idKey);
+            seenApps.add(appKey);
+            dedupedApps.push(a);
+          }
+          dedupedApps.sort((a, b) => {
+            const tA = new Date(a.updated_at || a.created_at || 0).getTime();
+            const tB = new Date(b.updated_at || b.created_at || 0).getTime();
+            return tB - tA;
+          });
+          setApplications(dedupedApps);
         }
-        setApplications(dedupedApps);
       } catch (err) {
         console.error("Dashboard data load error:", err);
       } finally {
@@ -82,18 +95,32 @@ export default function DashboardPage() {
     };
     fetchData();
 
+    // Instant refresh when background inbox polling detects new items
+    window.addEventListener('applyzen-opportunities-updated', fetchData);
+
     // Poll every 8 seconds for real-time dashboard telemetry
     const interval = setInterval(fetchData, 8000);
-    return () => clearInterval(interval);
+    return () => {
+      window.removeEventListener('applyzen-opportunities-updated', fetchData);
+      clearInterval(interval);
+    };
   }, []);
 
   const actionRequiredApps = applications.filter(
     (a) => a.status === 'READY_FOR_REVIEW' || a.status === 'ACTION_REQUIRED'
   );
-  const interviewApps = applications.filter((a) => a.status === 'INTERVIEW');
-  const submittedApps = applications.filter(
-    (a) => ['SUBMITTED', 'UNDER_REVIEW', 'ASSESSMENT', 'SHORTLISTED', 'INTERVIEW', 'OFFER'].includes(a.status)
+  const interviewApps = applications.filter(
+    (a) => a.status === 'INTERVIEW' || a.status === 'ASSESSMENT'
   );
+  const submittedApps = applications.filter(
+    (a) => ['SUBMITTED', 'UNDER_REVIEW', 'ASSESSMENT', 'SHORTLISTED', 'INTERVIEW', 'OFFER', 'ADMIT_CARD'].includes(a.status)
+  );
+  const scoredItems = [...opportunities, ...applications].filter(
+    (item) => typeof item.match_score === 'number' && item.match_score > 0
+  );
+  const avgMatchRate = scoredItems.length > 0
+    ? Math.round(scoredItems.reduce((acc, item) => acc + item.match_score, 0) / scoredItems.length)
+    : 0;
 
   return (
     <div className="space-y-6 sm:space-y-8 max-w-full min-w-0">
@@ -233,7 +260,7 @@ export default function DashboardPage() {
             <span className="text-xs font-medium uppercase tracking-wider">Avg Match Rate</span>
             <TrendingUp className="w-4 h-4 text-[#05603a] dark:text-emerald-400" />
           </div>
-          <p className="text-2xl font-bold text-gray-900 dark:text-gray-100">89%</p>
+          <p className="text-2xl font-bold text-gray-900 dark:text-gray-100">{avgMatchRate}%</p>
           <span className="text-xs text-emerald-700 dark:text-emerald-400 font-medium mt-1 block">Across target resumes</span>
         </div>
       </div>

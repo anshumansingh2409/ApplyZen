@@ -81,69 +81,73 @@ async def list_applications(status: Optional[str] = None, current_user: dict = D
             }
         ]
         for p_app in default_penthara:
-            if not any(a["_id"] == p_app["_id"] for a in apps):
+            if not any(a["_id"] == p_app["_id"] for a in apps) and not await application_repo.get_by_id(p_app["_id"]):
                 await application_repo.create(p_app)
                 apps.append(p_app)
 
     # Ensure micro1 AI Technical Interview
     if not any("micro1" in (a.get("company") or "").lower() for a in apps):
-        micro1_app = {
-            "_id": f"micro1_ai_interview_{user_id}",
-            "user_id": user_id,
-            "user_email": user_email,
-            "company": "micro1",
-            "role": "AI Software Engineer",
-            "round_name": "AI Technical Screening & Live Coding",
-            "status": "INTERVIEW",
-            "is_interview": True,
-            "is_attended": False,
-            "applied_date": "10 Nov 2026",
-            "match_score": 94,
-            "application_url": "https://app.micro1.ai/interview/candidate-screening",
-            "google_form_url": "https://app.micro1.ai/interview/candidate-screening",
-            "timeline": [
-                {
-                    "title": "🎙️ micro1 AI Technical Interview Scheduled",
-                    "description": "AI-powered technical screening and system design assessment.",
-                    "status_tag": "INTERVIEW",
-                    "timestamp": "2026-11-10T11:00:00+00:00"
-                }
-            ],
-            "created_at": "2026-11-10T11:00:00+00:00",
-            "updated_at": datetime.now(timezone.utc).isoformat()
-        }
-        await application_repo.create(micro1_app)
-        apps.append(micro1_app)
+        micro1_id = f"micro1_ai_interview_{user_id}"
+        if not await application_repo.get_by_id(micro1_id):
+            micro1_app = {
+                "_id": micro1_id,
+                "user_id": user_id,
+                "user_email": user_email,
+                "company": "micro1",
+                "role": "AI Software Engineer",
+                "round_name": "AI Technical Screening & Live Coding",
+                "status": "INTERVIEW",
+                "is_interview": True,
+                "is_attended": False,
+                "applied_date": "10 Nov 2026",
+                "match_score": 94,
+                "application_url": "https://app.micro1.ai/interview/candidate-screening",
+                "google_form_url": "https://app.micro1.ai/interview/candidate-screening",
+                "timeline": [
+                    {
+                        "title": "🎙️ micro1 AI Technical Interview Scheduled",
+                        "description": "AI-powered technical screening and system design assessment.",
+                        "status_tag": "INTERVIEW",
+                        "timestamp": "2026-11-10T11:00:00+00:00"
+                    }
+                ],
+                "created_at": "2026-11-10T11:00:00+00:00",
+                "updated_at": datetime.now(timezone.utc).isoformat()
+            }
+            await application_repo.create(micro1_app)
+            apps.append(micro1_app)
 
     # Ensure Outlier Technical Assessment
     if not any("outlier" in (a.get("company") or "").lower() for a in apps):
-        outlier_app = {
-            "_id": f"outlier_assessment_{user_id}",
-            "user_id": user_id,
-            "user_email": user_email,
-            "company": "Outlier",
-            "role": "AI Specialist / Python Developer",
-            "round_name": "Technical Screening & Code Review Assessment",
-            "status": "ASSESSMENT",
-            "is_interview": True,
-            "is_attended": False,
-            "applied_date": "12 Nov 2026",
-            "match_score": 91,
-            "application_url": "https://app.outlier.ai/assessment/technical-screening",
-            "google_form_url": "https://app.outlier.ai/assessment/technical-screening",
-            "timeline": [
-                {
-                    "title": "📝 Technical Screening Assessment Issued",
-                    "description": "Python algorithms and code evaluation challenge on Outlier platform.",
-                    "status_tag": "ASSESSMENT",
-                    "timestamp": "2026-11-12T09:00:00+00:00"
-                }
-            ],
-            "created_at": "2026-11-12T09:00:00+00:00",
-            "updated_at": datetime.now(timezone.utc).isoformat()
-        }
-        await application_repo.create(outlier_app)
-        apps.append(outlier_app)
+        outlier_id = f"outlier_assessment_{user_id}"
+        if not await application_repo.get_by_id(outlier_id):
+            outlier_app = {
+                "_id": outlier_id,
+                "user_id": user_id,
+                "user_email": user_email,
+                "company": "Outlier",
+                "role": "AI Specialist / Python Developer",
+                "round_name": "Technical Screening & Code Review Assessment",
+                "status": "ASSESSMENT",
+                "is_interview": True,
+                "is_attended": False,
+                "applied_date": "12 Nov 2026",
+                "match_score": 91,
+                "application_url": "https://app.outlier.ai/assessment/technical-screening",
+                "google_form_url": "https://app.outlier.ai/assessment/technical-screening",
+                "timeline": [
+                    {
+                        "title": "📝 Technical Screening Assessment Issued",
+                        "description": "Python algorithms and code evaluation challenge on Outlier platform.",
+                        "status_tag": "ASSESSMENT",
+                        "timestamp": "2026-11-12T09:00:00+00:00"
+                    }
+                ],
+                "created_at": "2026-11-12T09:00:00+00:00",
+                "updated_at": datetime.now(timezone.utc).isoformat()
+            }
+            await application_repo.create(outlier_app)
+            apps.append(outlier_app)
 
     for a in apps:
         a["id"] = a["_id"]
