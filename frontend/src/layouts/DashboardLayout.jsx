@@ -118,6 +118,7 @@ export default function DashboardLayout() {
 
   const profileMenuRef = useRef(null);
   const notificationMenuRef = useRef(null);
+  const lastConnectedKeyRef = useRef(null);
 
   // Close dropdowns on outside click
   useEffect(() => {
@@ -149,6 +150,21 @@ export default function DashboardLayout() {
 
         if (intRes?.data) {
           setIntegrationStatus(intRes.data);
+          const gmailAcc = intRes.data?.gmail?.connected && !intRes.data?.gmail?.needs_reconnect ? intRes.data.gmail.account_email : '';
+          const outlookAcc = intRes.data?.outlook?.connected && !intRes.data?.outlook?.needs_reconnect ? intRes.data.outlook.account_email : '';
+          const nextKey = `${gmailAcc}|${outlookAcc}`;
+          if (lastConnectedKeyRef.current !== null && lastConnectedKeyRef.current !== nextKey) {
+            try {
+              localStorage.removeItem('applyzen_cached_opportunities');
+            } catch {}
+            window.dispatchEvent(new CustomEvent('applyzen-opportunities-updated'));
+          }
+          if (!gmailAcc && !outlookAcc) {
+            try {
+              localStorage.removeItem('applyzen_cached_opportunities');
+            } catch {}
+          }
+          lastConnectedKeyRef.current = nextKey;
         }
 
         if (profRes) {
@@ -196,10 +212,14 @@ export default function DashboardLayout() {
         }
 
         const count = res?.synced_count ?? ((res?.gmail?.synced_count || 0) + (res?.outlook?.synced_count || 0));
-        if (count > 0) {
+        const updatedCount = res?.updated_count ?? ((res?.gmail?.updated_count || 0) + (res?.outlook?.updated_count || 0));
+        if (count > 0 || updatedCount > 0) {
           window.dispatchEvent(new CustomEvent('applyzen-opportunities-updated', { detail: res }));
           fetchHeaderData();
-          setSyncToast(`⚡ ${count} new career ${count === 1 ? 'opportunity' : 'opportunities'} synced automatically from your inbox!`);
+          const parts = [];
+          if (count > 0) parts.push(`${count} new ${count === 1 ? 'opportunity' : 'opportunities'}`);
+          if (updatedCount > 0) parts.push(`${updatedCount} pipeline ${updatedCount === 1 ? 'update' : 'updates'}`);
+          setSyncToast(`⚡ ${parts.join(' & ')} synced automatically from your inbox!`);
           setTimeout(() => {
             if (isMounted) setSyncToast(null);
           }, 5000);
@@ -213,14 +233,25 @@ export default function DashboardLayout() {
       fetchHeaderData();
     };
 
+    const handleProfileUpdated = (event) => {
+      if (event?.detail && typeof event.detail === 'object') {
+        const stats = calculateProfileCompletion(event.detail);
+        setProfilePercent(stats.percentage);
+      } else {
+        fetchHeaderData();
+      }
+    };
+
     if (isAuthenticated) {
       fetchHeaderData();
       runAutoBackgroundSync();
       window.addEventListener('applyzen-integration-changed', handleIntegrationChanged);
+      window.addEventListener('applyzen-profile-updated', handleProfileUpdated);
       const syncTimer = setInterval(runAutoBackgroundSync, 20000);
       return () => {
         isMounted = false;
         window.removeEventListener('applyzen-integration-changed', handleIntegrationChanged);
+        window.removeEventListener('applyzen-profile-updated', handleProfileUpdated);
         clearInterval(syncTimer);
       };
     }
@@ -318,13 +349,13 @@ export default function DashboardLayout() {
                 <div className="flex items-center gap-1.5 leading-none">
                   <span className="text-[11px] font-bold text-emerald-950">Profile</span>
                   <span className="text-[10px] font-black text-[#05603a]">
-                    {profilePercent !== null ? `${profilePercent}%` : '85%'}
+                    {profilePercent !== null ? `${profilePercent}%` : '—'}
                   </span>
                 </div>
                 <div className="w-12 sm:w-16 h-1 bg-emerald-200 rounded-full overflow-hidden mt-1">
                   <div
                     className="h-full bg-[#05603a] rounded-full transition-all duration-500"
-                    style={{ width: `${profilePercent ?? 85}%` }}
+                    style={{ width: `${profilePercent ?? 0}%` }}
                   />
                 </div>
               </div>

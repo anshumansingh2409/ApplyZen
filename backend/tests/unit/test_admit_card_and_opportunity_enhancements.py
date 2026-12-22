@@ -166,6 +166,47 @@ async def test_no_deadline_in_email_yields_not_given():
     # When no deadline is given, do not invent one
     assert opp["deadline"] is None
     assert opp["deadline_raw"] == "Not given"
+    assert opp["email_subject"] == "Campus Hiring Drive - Athenian Tech"
+
+
+@pytest.mark.asyncio
+async def test_no_fabricated_arrival_or_vague_deadline():
+    from datetime import datetime, timezone
+
+    # Bare "within 5 days" / "next 30 days" / "next week" must NOT invent a fake deadline
+    ref = datetime(2026, 12, 20, 6, 0, tzinfo=timezone.utc)
+    iso1, raw1 = opportunity_agent.parse_deadline(
+        "Shortlisted candidates will hear back within 5 days.",
+        reference_dt=ref
+    )
+    assert iso1 is None and raw1 is None
+
+    iso2, raw2 = opportunity_agent.parse_deadline(
+        "Hey folks: You have 30 days left to plan your next 30 days of prep.",
+        reference_dt=ref
+    )
+    assert iso2 is None and raw2 is None
+
+    iso3, raw3 = opportunity_agent.parse_deadline(
+        "Deadline: Next week",
+        reference_dt=ref
+    )
+    assert iso3 is None and raw3 is None
+
+    # Explicit "closes in 3 days" still works when genuinely stated
+    iso4, raw4 = opportunity_agent.parse_deadline(
+        "Registration closes in 3 days.",
+        reference_dt=ref
+    )
+    assert iso4 is not None and "2026-12-23" in iso4
+
+    # Missing Date header & email_received_at must stay None (never fabricate sync time)
+    opp = await opportunity_agent.extract_opportunity(
+        "Subject: SDE Opening at Infosys\nFrom: jobs@infosys.com\n\nApply at https://forms.gle/xyz"
+    )
+    assert opp["email_received_at"] is None
+    assert opp["email_timestamp"] is None
+    assert opp["email_subject"] == "SDE Opening at Infosys"
 
 
 def test_interview_detection_penthara():

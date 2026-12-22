@@ -121,7 +121,11 @@ export const googleAuthClient = {
               const res = await api.post('/integrations/google/connect', {
                 code: codeResponse.code
               });
+              try {
+                localStorage.removeItem('applyzen_cached_opportunities');
+              } catch {}
               window.dispatchEvent(new CustomEvent('applyzen-integration-changed'));
+              window.dispatchEvent(new CustomEvent('applyzen-opportunities-updated'));
               onSuccess?.(res.data);
             } catch (backendErr) {
               onError?.(
@@ -155,7 +159,11 @@ export const googleAuthClient = {
             const res = await api.post('/integrations/google/connect', {
               access_token: tokenResponse.access_token
             });
+            try {
+              localStorage.removeItem('applyzen_cached_opportunities');
+            } catch {}
             window.dispatchEvent(new CustomEvent('applyzen-integration-changed'));
+            window.dispatchEvent(new CustomEvent('applyzen-opportunities-updated'));
             onSuccess?.(res.data);
           } catch (backendErr) {
             onError?.(

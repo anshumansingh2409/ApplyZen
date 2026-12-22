@@ -151,7 +151,7 @@ export const shortenMonthNames = (value) => {
 };
 
 /**
- * Formats an email arrival / ISO timestamp with short month names.
+ * Formats an email arrival / ISO timestamp strictly in IST (Asia/Kolkata) with short month names.
  */
 export const formatShortEmailDate = (dateStr) => {
   if (!dateStr) return null;
@@ -160,6 +160,7 @@ export const formatShortEmailDate = (dateStr) => {
     if (isNaN(d.getTime())) return null;
     return shortenMonthNames(
       d.toLocaleString('en-IN', {
+        timeZone: 'Asia/Kolkata',
         day: 'numeric',
         month: 'short',
         year: 'numeric',
@@ -184,4 +185,63 @@ export const formatDeadlineLabel = (deadlineRaw, deadlineIso) => {
     return formatShortEmailDate(deadlineIso) || 'Not given';
   }
   return 'Not given';
+};
+
+/**
+ * Builds a direct link to the exact single email in Gmail or Outlook
+ * (never a broad sender/company search that pulls up multiple emails).
+ */
+export const getExactMailUrl = (opp) => {
+  if (!opp) return null;
+  const msgId = String(opp.provider_message_id || '').trim();
+  const account = String(opp.connected_account || '').trim();
+  const provider = String(opp.provider || 'gmail').toLowerCase();
+
+  if (provider === 'outlook') {
+    if (msgId) {
+      return `https://outlook.live.com/mail/0/deeplink/read/${encodeURIComponent(msgId)}`;
+    }
+    return 'https://outlook.live.com/mail/0/';
+  }
+
+  const base = account
+    ? `https://mail.google.com/mail/?authuser=${encodeURIComponent(account)}`
+    : 'https://mail.google.com/mail/u/0/';
+
+  // 1. Direct Gmail API hex message ID (opens that exact single message inside INBOX)
+  if (msgId && /^[0-9a-f]{12,24}$/i.test(msgId)) {
+    return `${base}#inbox/${encodeURIComponent(msgId)}`;
+  }
+
+  // 2. Exact RFC822 Message-ID (IMAP sync) — matches only that unique email inside Inbox
+  if (msgId && msgId.includes('@') && !msgId.startsWith('imap_uid_')) {
+    const cleanMid = msgId.replace(/^<|>$/g, '');
+    return `${base}#search/${encodeURIComponent(`in:inbox rfc822msgid:${cleanMid}`)}`;
+  }
+
+  // 3. Tight single-message fallback: exact quoted subject + sender + ±1 day window inside Inbox
+  const parts = ['in:inbox'];
+  if (opp.email_subject) {
+    const safeSubj = String(opp.email_subject).replace(/"/g, '').trim();
+    if (safeSubj) parts.push(`subject:"${safeSubj}"`);
+  }
+  const senderAddr = (opp.source_email || '').match(/<([^>]+)>/)?.[1] || opp.source_email || '';
+  if (senderAddr) {
+    parts.push(`from:${senderAddr.trim()}`);
+  }
+  const arrStr = opp.email_received_at || opp.email_timestamp;
+  if (arrStr) {
+    const dt = new Date(arrStr);
+    if (!isNaN(dt.getTime())) {
+      const fmt = (d) => `${d.getUTCFullYear()}/${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
+      const before = new Date(dt.getTime() + 86400000);
+      const after = new Date(dt.getTime() - 86400000);
+      parts.push(`after:${fmt(after)} before:${fmt(before)}`);
+    }
+  }
+  if (parts.length > 0) {
+    return `${base}#search/${encodeURIComponent(parts.join(' '))}`;
+  }
+
+  return `${base}#inbox`;
 };

@@ -23,9 +23,21 @@ from app.database.mongodb import get_database
 from app.ai.agents.orchestrator_agent import career_orchestrator
 from app.ai.agents.opportunity_agent import opportunity_agent
 from app.cache.redis import redis_manager
+from app.services.inbox_state import (
+    normalize_account_email,
+    get_last_month_cutoff,
+    get_mailbox_sync_cutoff,
+    prepare_mailbox_connect_catchup,
+    record_mailbox_synced,
+    record_mailbox_disconnected,
+    invalidate_user_opportunity_cache,
+    backfill_application_accounts_from_opportunities,
+)
 
-# Strict date cutoff: Only fetch October 1st, 2026 and newer data
+# Legacy constant retained for compatibility with historical unit tests.
 OCTOBER_CUTOFF_DATE = datetime(2026, 10, 1, 0, 0, 0, tzinfo=timezone.utc)
+# Rolling sync window: detect opportunities from the last 1 month (30 days) on connect/sync.
+SYNC_LOOKBACK_DAYS = 30
 
 
 class GmailService:
@@ -75,11 +87,16 @@ class GmailService:
 
         db = get_database()
         now_iso = datetime.now(timezone.utc).isoformat()
+        existing = await db.oauth_connections.find_one({"user_id": user_id, "provider": "gmail"})
+        prev_email = normalize_account_email(existing.get("account_email") or existing.get("last_connected_email")) if existing else None
+        switched_account = bool(prev_email and prev_email != clean_email)
+
         conn_data = {
             "user_id": user_id,
             "provider": "gmail",
             "auth_type": "app_password",
             "account_email": clean_email,
+            "last_connected_email": clean_email,
             "account_name": clean_email.split("@")[0],
             "app_password": clean_pwd,
             "is_active": True,
@@ -92,18 +109,31 @@ class GmailService:
 
         await db.oauth_connections.update_one(
             {"user_id": user_id, "provider": "gmail"},
-            {"$set": conn_data, "$setOnInsert": {"created_at": now_iso}},
+            {
+                "$set": conn_data,
+                "$unset": {"access_token": "", "refresh_token": "", "token_expires_at": ""},
+                "$setOnInsert": {"created_at": now_iso}
+            },
             upsert=True
         )
 
-        logger.info(f"✅ [GmailService] Connected Gmail via App Password: {clean_email}")
+        # Preserve catch-up checkpoint from any previous disconnect/last_synced of THIS account
+        catchup_since = await prepare_mailbox_connect_catchup(user_id, clean_email, provider="gmail", default_days=SYNC_LOOKBACK_DAYS)
+        # Backfill any legacy applications linked to this account's opportunities & clear caches
+        await backfill_application_accounts_from_opportunities(user_id, clean_email)
+        await invalidate_user_opportunity_cache(user_id, [prev_email, clean_email])
+
+        logger.info(f"✅ [GmailService] Connected Gmail via App Password: {clean_email} (switched={switched_account}, catchup_since={catchup_since})")
         return {
             "success": True,
             "provider": "gmail",
             "auth_type": "app_password",
             "connected": True,
             "account_email": clean_email,
-            "connected_at": now_iso
+            "connected_at": now_iso,
+            "switched_account": switched_account,
+            "previous_email": prev_email,
+            "catchup_since": catchup_since
         }
 
     async def connect_with_token(self, user_id: str, access_token: str, refresh_token: Optional[str] = None) -> Dict[str, Any]:
@@ -130,16 +160,21 @@ class GmailService:
         expires_at = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
 
         existing = await db.oauth_connections.find_one({"user_id": user_id, "provider": "gmail"})
-        effective_refresh = refresh_token or (existing.get("refresh_token") if existing else None)
+        prev_email = normalize_account_email(existing.get("account_email") or existing.get("last_connected_email")) if existing else None
+        is_same_account = (prev_email == email)
+        switched_account = bool(prev_email and prev_email != email)
+
+        # CRITICAL: Never carry over the previous Gmail account's refresh_token onto a new account!
+        effective_refresh = refresh_token or (existing.get("refresh_token") if (existing and is_same_account) else None)
 
         conn_data = {
             "user_id": user_id,
             "provider": "gmail",
             "auth_type": "oauth",
             "account_email": email,
+            "last_connected_email": email,
             "account_name": name,
             "access_token": clean_token,
-            "refresh_token": effective_refresh,
             "token_expires_at": expires_at,
             "is_active": True,
             "needs_reconnect": False,
@@ -148,14 +183,29 @@ class GmailService:
             "last_synced": now_iso,
             "updated_at": now_iso
         }
+        unset_fields = {"app_password": ""}
+        if effective_refresh:
+            conn_data["refresh_token"] = effective_refresh
+        else:
+            unset_fields["refresh_token"] = ""
 
         await db.oauth_connections.update_one(
             {"user_id": user_id, "provider": "gmail"},
-            {"$set": conn_data, "$setOnInsert": {"created_at": now_iso}},
+            {
+                "$set": conn_data,
+                "$unset": unset_fields,
+                "$setOnInsert": {"created_at": now_iso}
+            },
             upsert=True
         )
 
-        logger.info(f"✅ [GmailService] Successfully connected real Gmail account via OAuth: {email} for user: {user_id}")
+        # Preserve catch-up checkpoint from any previous disconnect/last_synced of THIS account
+        catchup_since = await prepare_mailbox_connect_catchup(user_id, email, provider="gmail", default_days=SYNC_LOOKBACK_DAYS)
+        # Backfill any legacy applications linked to this account's opportunities & clear caches
+        await backfill_application_accounts_from_opportunities(user_id, email)
+        await invalidate_user_opportunity_cache(user_id, [prev_email, email])
+
+        logger.info(f"✅ [GmailService] Successfully connected real Gmail account via OAuth: {email} for user: {user_id} (switched={switched_account}, catchup_since={catchup_since})")
         return {
             "success": True,
             "provider": "gmail",
@@ -163,7 +213,10 @@ class GmailService:
             "connected": True,
             "account_email": email,
             "account_name": name,
-            "connected_at": now_iso
+            "connected_at": now_iso,
+            "switched_account": switched_account,
+            "previous_email": prev_email,
+            "catchup_since": catchup_since
         }
 
     async def connect_with_code(self, user_id: str, code: str) -> Dict[str, Any]:
@@ -201,15 +254,41 @@ class GmailService:
 
     async def disconnect(self, user_id: str) -> Dict[str, Any]:
         """
-        Completely disconnects and deletes stored Gmail connections strictly for the user.
+        Disconnects active Gmail credentials while safely preserving all
+        account-scoped opportunities and application pipeline data so
+        reconnecting the same Gmail restores everything as-is.
         """
         db = get_database()
-        res = await db.oauth_connections.delete_many({
-            "provider": "gmail",
-            "user_id": user_id
-        })
-        logger.info(f"Disconnected Gmail for user {user_id}, deleted {res.deleted_count} connection docs")
-        return {"success": True, "provider": "gmail", "connected": False}
+        existing = await db.oauth_connections.find_one({"provider": "gmail", "user_id": user_id})
+        prev_email = normalize_account_email(existing.get("account_email")) if existing else None
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        if existing:
+            if prev_email:
+                await record_mailbox_disconnected(user_id, prev_email, provider="gmail", disconnected_at_iso=now_iso)
+            await db.oauth_connections.update_many(
+                {"provider": "gmail", "user_id": user_id},
+                {
+                    "$set": {
+                        "is_active": False,
+                        "needs_reconnect": False,
+                        "auth_error": None,
+                        "last_connected_email": prev_email or existing.get("last_connected_email"),
+                        "disconnected_at": now_iso,
+                        "updated_at": now_iso
+                    },
+                    "$unset": {
+                        "access_token": "",
+                        "refresh_token": "",
+                        "app_password": "",
+                        "token_expires_at": ""
+                    }
+                }
+            )
+
+        await invalidate_user_opportunity_cache(user_id, [prev_email] if prev_email else None)
+        logger.info(f"Disconnected Gmail ({prev_email}) for user {user_id}. Data preserved for future reconnect.")
+        return {"success": True, "provider": "gmail", "connected": False, "previous_email": prev_email}
 
     async def get_valid_access_token(self, conn: dict, force_refresh: bool = False) -> Optional[str]:
         """
@@ -394,11 +473,13 @@ class GmailService:
     async def _sync_emails_imap(self, user_id: str, conn: dict, max_results: int = 20) -> Dict[str, Any]:
         """
         Scans real Gmail inbox using IMAP SSL with fast header-first incremental sync.
-        Only downloads and parses newly arrived, un-ingested messages.
+        Looks back over the last 1 month (30 days) and scopes ingestion strictly to `account_email`.
         """
-        email_addr = conn.get("account_email")
+        email_addr = normalize_account_email(conn.get("account_email")) or conn.get("account_email")
         pwd = conn.get("app_password")
         db = get_database()
+        cutoff_dt = await get_mailbox_sync_cutoff(user_id, email_addr, provider="gmail", default_days=SYNC_LOOKBACK_DAYS)
+        imap_since_str = (cutoff_dt - timedelta(days=1)).strftime("%d-%b-%Y")
 
         def fetch_unseen_messages_via_imap():
             try:
@@ -406,8 +487,8 @@ class GmailService:
                 mail.login(email_addr, pwd)
                 mail.select("INBOX", readonly=True)
 
-                # Search strictly for emails received since October 1st, 2026
-                status, data = mail.uid('search', None, '(SINCE "01-Oct-2026")')
+                # Search strictly for emails received in the last 1 month (30 days)
+                status, data = mail.uid('search', None, f'(SINCE "{imap_since_str}")')
                 if status != 'OK' or not data or not data[0]:
                     # Fallback to ALL if server doesn't support SINCE filter
                     status, data = mail.uid('search', None, 'ALL')
@@ -417,8 +498,8 @@ class GmailService:
                     return []
 
                 uid_list = data[0].split()
-                # Check recent messages (fast slice)
-                fetch_limit = max(max_results, 40)
+                # Check recent messages (full slice for initial 1-month scan, fast slice for 10s poll)
+                fetch_limit = max(max_results, 300) if max_results >= 100 else max(max_results, 50)
                 recent_uids = uid_list[-fetch_limit:] if len(uid_list) > fetch_limit else uid_list
                 recent_uids.reverse()  # newest first
 
@@ -431,13 +512,13 @@ class GmailService:
                         raw_header_bytes = h_data[0][1]
                         parsed_hdr = pyemail.message_from_bytes(raw_header_bytes)
                         msg_id = (parsed_hdr.get("Message-ID") or f"imap_uid_{uid_str}").strip().strip("<>")
-                        
-                        # Strict Date check: Must be on or after October 1st, 2026
+
+                        # Strict Date check: Must be within the last 1 month (30 days)
                         date_str = parsed_hdr.get("Date")
                         if date_str:
                             try:
                                 dt = pyemail.utils.parsedate_to_datetime(date_str)
-                                if dt and dt.astimezone(timezone.utc) < OCTOBER_CUTOFF_DATE:
+                                if dt and dt.astimezone(timezone.utc) < cutoff_dt:
                                     continue
                             except Exception:
                                 pass
@@ -452,13 +533,14 @@ class GmailService:
                 return []
 
         header_items = await asyncio.to_thread(fetch_unseen_messages_via_imap)
-        logger.info(f"[GmailService-IMAP] Checked {len(header_items)} recent headers for {email_addr}")
+        logger.info(f"[GmailService-IMAP] Checked {len(header_items)} recent headers (last {SYNC_LOOKBACK_DAYS}d) for {email_addr}")
 
-        # Filter out already ingested messages before downloading full body
+        # Filter out already ingested messages for THIS specific Gmail account
         needed_uids = []
         for uid_bytes, msg_id, raw_header_bytes in header_items:
             already = await db.ingested_emails.find_one({
                 "user_id": user_id,
+                "connected_account": email_addr,
                 "$or": [
                     {"message_id": msg_id},
                     {"message_id": f"imap_{uid_bytes.decode()}"}
@@ -469,9 +551,10 @@ class GmailService:
 
         scanned_count = 0
         synced_count = 0
+        updated_count = 0
 
         if needed_uids:
-            logger.info(f"[GmailService-IMAP] Downloading {len(needed_uids)} new unseen messages...")
+            logger.info(f"[GmailService-IMAP] Downloading {len(needed_uids)} new unseen messages for {email_addr}...")
 
             def download_full_bodies(uids_to_fetch):
                 results = []
@@ -495,10 +578,11 @@ class GmailService:
 
             for msg_id, raw_bytes in downloaded_items:
                 try:
-                    # Pre-claim message ingestion to prevent duplicate concurrent runs
+                    # Pre-claim message ingestion strictly scoped to this connected account
                     try:
                         await db.ingested_emails.insert_one({
                             "user_id": user_id,
+                            "connected_account": email_addr,
                             "provider": "gmail",
                             "message_id": msg_id,
                             "status": "processing",
@@ -514,6 +598,31 @@ class GmailService:
                     subject = self._decode_imap_header(msg.get("Subject", "Career Opportunity"))
                     from_header = self._decode_imap_header(msg.get("From", "recruiter@company.com"))
                     date_header = msg.get("Date", datetime.now(timezone.utc).isoformat())
+
+                    # Parse true email arrival time (never fabricate current sync time)
+                    parsed_dt = None
+                    received_at_iso = None
+                    try:
+                        if date_header:
+                            parsed_dt = pyemail.utils.parsedate_to_datetime(date_header)
+                            received_at_iso = parsed_dt.astimezone(timezone.utc).isoformat()
+                    except Exception:
+                        received_at_iso = None
+
+                    # Strict Date filter: Only emails within last 1 month (30 days)
+                    if parsed_dt and parsed_dt.astimezone(timezone.utc) < cutoff_dt:
+                        logger.info(f"[GmailService-IMAP] Skipping email older than {SYNC_LOOKBACK_DAYS} days: {date_header}")
+                        await db.ingested_emails.update_one(
+                            {"user_id": user_id, "connected_account": email_addr, "message_id": msg_id},
+                            {"$set": {
+                                "subject": subject,
+                                "from": from_header,
+                                "is_opportunity": False,
+                                "status": "ignored_before_1month_cutoff",
+                                "reason": "before_1month_cutoff"
+                            }}
+                        )
+                        continue
 
                     # Extract text body
                     body_parts = []
@@ -541,105 +650,39 @@ class GmailService:
 
                     body_text = "\n\n".join(body_parts).strip()
 
-                    # Check if this is an Admit Card / Hall Ticket / Online Assessment notice
-                    is_admit, admit_data = opportunity_agent.is_admit_card(text=body_text, subject=subject)
-                    if is_admit:
-                        from app.database.repositories.application_repository import application_repo
-                        app_id = str(uuid.uuid4())
-                        comp_name = admit_data.get("company") or "Company"
-                        admit_app = {
-                            "_id": app_id,
-                            "user_id": user_id,
-                            "company": comp_name,
-                            "role": admit_data.get("role") or f"Online Assessment ({comp_name})",
-                            "status": "ADMIT_CARD",
-                            "is_admit_card": True,
-                            "application_url": admit_data.get("test_url"),
-                            "admit_card_details": admit_data,
-                            "match_score": 90,
-                            "timeline": [
-                                {
-                                    "title": "🎫 Admit Card / Hall Ticket Issued",
-                                    "description": f"Assessment schedule: {admit_data.get('exam_date')}. Link: {admit_data.get('test_url') or 'See email'}",
-                                    "status_tag": "ADMIT_CARD",
-                                    "timestamp": datetime.now(timezone.utc).isoformat()
-                                }
-                            ],
-                            "created_at": datetime.now(timezone.utc).isoformat(),
-                            "updated_at": datetime.now(timezone.utc).isoformat()
-                        }
-                        await application_repo.create(admit_app)
+                    # Route Admit Cards / Assessment Links / Interviews / Lifecycle Updates to Pipeline
+                    routed = await career_orchestrator.route_pipeline_email(
+                        user_id=user_id,
+                        subject=subject,
+                        body=body_text,
+                        source_email=from_header,
+                        provider_message_id=msg_id,
+                        email_received_at=received_at_iso,
+                        connected_account=email_addr,
+                        provider="gmail"
+                    )
+                    if routed:
                         await db.ingested_emails.update_one(
-                            {"user_id": user_id, "message_id": msg_id},
+                            {"user_id": user_id, "connected_account": email_addr, "message_id": msg_id},
                             {"$set": {
                                 "subject": subject,
                                 "from": from_header,
                                 "is_opportunity": False,
-                                "is_admit_card": True,
-                                "status": "admit_card_routed",
-                                "application_id": app_id,
+                                "is_admit_card": bool(routed.get("is_admit_card")),
+                                "is_interview": bool(routed.get("is_interview")),
+                                "status": routed.get("status", "pipeline_updated"),
+                                "application_id": routed.get("application_id"),
                                 "completed_at": datetime.now(timezone.utc).isoformat()
                             }}
                         )
-                        synced_count += 1
-                        continue
-
-                    # Check if this is an Interview Invitation / Technical Challenge Round
-                    is_interview, int_data = opportunity_agent.is_interview_invitation(text=body_text, subject=subject, from_addr=from_header)
-                    if is_interview:
-                        from app.database.repositories.application_repository import application_repo
-                        app_id = str(uuid.uuid4())
-                        comp_name = int_data.get("company") or "Company"
-                        role_name = int_data.get("role") or "Software Developer"
-                        round_name = int_data.get("round_name") or "Technical Challenge Round"
-                        int_date = int_data.get("interview_date") or "Scheduled"
-                        is_attended = int_data.get("is_attended", False)
-
-                        interview_app = {
-                            "_id": app_id,
-                            "user_id": user_id,
-                            "company": comp_name,
-                            "role": role_name,
-                            "round_name": round_name,
-                            "status": int_data.get("status", "INTERVIEW"),
-                            "is_interview": True,
-                            "is_attended": is_attended,
-                            "application_url": int_data.get("meeting_url"),
-                            "google_form_url": int_data.get("meeting_url"),
-                            "interview_details": int_data,
-                            "match_score": 92,
-                            "applied_date": int_date if int_date != "Scheduled" else datetime.now(timezone.utc).strftime("%d %b %Y"),
-                            "timeline": [
-                                {
-                                    "title": f"🎙️ {round_name} {'Completed / Attended' if is_attended else 'Scheduled'}",
-                                    "description": f"Round: {round_name}. Scheduled Date: {int_date}. Company: {comp_name}.",
-                                    "status_tag": int_data.get("status", "INTERVIEW"),
-                                    "timestamp": datetime.now(timezone.utc).isoformat()
-                                }
-                            ],
-                            "created_at": datetime.now(timezone.utc).isoformat(),
-                            "updated_at": datetime.now(timezone.utc).isoformat()
-                        }
-                        await application_repo.create(interview_app)
-                        await db.ingested_emails.update_one(
-                            {"user_id": user_id, "message_id": msg_id},
-                            {"$set": {
-                                "subject": subject,
-                                "from": from_header,
-                                "is_opportunity": False,
-                                "is_interview": True,
-                                "status": "interview_routed",
-                                "application_id": app_id,
-                                "completed_at": datetime.now(timezone.utc).isoformat()
-                            }}
-                        )
-                        synced_count += 1
+                        if routed.get("status") != "duplicate_skipped":
+                            updated_count += 1
                         continue
 
                     # Strict opportunity relevance check
                     if not self._is_career_relevant(subject, body_text, from_header):
                         await db.ingested_emails.update_one(
-                            {"user_id": user_id, "message_id": msg_id},
+                            {"user_id": user_id, "connected_account": email_addr, "message_id": msg_id},
                             {"$set": {
                                 "subject": subject,
                                 "from": from_header,
@@ -647,19 +690,6 @@ class GmailService:
                                 "status": "ignored_non_career"
                             }}
                         )
-                        continue
-
-                    # Parse true email arrival time
-                    parsed_dt = None
-                    try:
-                        parsed_dt = pyemail.utils.parsedate_to_datetime(date_header)
-                        received_at_iso = parsed_dt.astimezone(timezone.utc).isoformat()
-                    except Exception:
-                        received_at_iso = datetime.now(timezone.utc).isoformat()
-
-                    # Strict Date filter: Only emails received on or after October 1st, 2026
-                    if parsed_dt and parsed_dt.astimezone(timezone.utc) < OCTOBER_CUTOFF_DATE:
-                        logger.info(f"[GmailService-IMAP] Skipping email before October 2026: {date_header}")
                         continue
 
                     full_email_text = f"Subject: {subject}\nFrom: {from_header}\nDate: {date_header}\n\n{body_text}"
@@ -674,7 +704,7 @@ class GmailService:
                     )
 
                     await db.ingested_emails.update_one(
-                        {"user_id": user_id, "message_id": msg_id},
+                        {"user_id": user_id, "connected_account": email_addr, "message_id": msg_id},
                         {"$set": {
                             "subject": subject,
                             "from": from_header,
@@ -690,18 +720,25 @@ class GmailService:
 
                 except Exception as e:
                     logger.error(f"[GmailService-IMAP] Error parsing message {msg_id}: {e}")
+                    await db.ingested_emails.delete_one({
+                        "user_id": user_id,
+                        "connected_account": email_addr,
+                        "message_id": msg_id,
+                        "status": "processing"
+                    })
         now_iso = datetime.now(timezone.utc).isoformat()
         await db.oauth_connections.update_one(
             {"_id": conn["_id"]},
             {"$set": {"last_synced": now_iso}}
         )
+        await record_mailbox_synced(user_id, email_addr, provider="gmail", synced_at_iso=now_iso)
         # Invalidate Redis opportunities cache for real-time display
-        await redis_manager.delete(f"cache:opps:{user_id}")
+        await invalidate_user_opportunity_cache(user_id, [email_addr])
 
         msg_text = (
-            f"Scanned {scanned_count} recent emails from {email_addr}. Added {synced_count} new opportunities!"
-            if synced_count > 0
-            else f"Scanned {scanned_count} recent emails from {email_addr}. No new career opportunities detected."
+            f"Scanned {scanned_count} recent emails from {email_addr} (last 30 days). Added {synced_count} opportunities, {updated_count} pipeline updates!"
+            if (synced_count > 0 or updated_count > 0)
+            else f"Scanned {scanned_count} recent emails from {email_addr} (last 30 days). No new career opportunities detected."
         )
 
         return {
@@ -712,6 +749,7 @@ class GmailService:
             "account_email": email_addr,
             "scanned_count": scanned_count,
             "synced_count": synced_count,
+            "updated_count": updated_count,
             "last_synced": now_iso,
             "message": msg_text
         }
@@ -775,9 +813,12 @@ class GmailService:
                 "message": err_msg
             }
 
+        account_email = normalize_account_email(conn.get("account_email")) or conn.get("account_email")
         headers = {"Authorization": f"Bearer {access_token}"}
-        # Search all recent inbox emails received since October 1st, 2026
-        inbox_career_query = 'label:INBOX after:2026/09/30'
+        # Strictly fetch ONLY Inbox emails (exclude All Mail archives, Promotions, Social, Spam, Trash, Sent)
+        cutoff_dt = await get_mailbox_sync_cutoff(user_id, account_email, provider="gmail", default_days=SYNC_LOOKBACK_DAYS)
+        after_str = (cutoff_dt - timedelta(days=1)).strftime("%Y/%m/%d")
+        inbox_career_query = f'in:inbox -category:promotions -category:social -in:spam -in:trash after:{after_str}'
         final_query = query if query else inbox_career_query
         target_total = min(max(max_results, 100), 600)
         is_full_catchup = max_results >= 100
@@ -816,7 +857,7 @@ class GmailService:
                             "success": False,
                             "connected": False,
                             "needs_reconnect": True,
-                            "account_email": conn.get("account_email"),
+                            "account_email": account_email,
                             "message": err_msg
                         }
                     else:
@@ -830,6 +871,7 @@ class GmailService:
 
         scanned_count = 0
         synced_count = 0
+        updated_count = 0
         consecutive_seen = 0
 
         async with httpx.AsyncClient(timeout=20.0) as client:
@@ -838,20 +880,25 @@ class GmailService:
                 if not msg_id:
                     continue
 
-                already_ingested = await db.ingested_emails.find_one({"user_id": user_id, "message_id": msg_id})
+                already_ingested = await db.ingested_emails.find_one({
+                    "user_id": user_id,
+                    "connected_account": account_email,
+                    "message_id": msg_id
+                })
                 if already_ingested:
                     consecutive_seen += 1
                     # For quick 10s background polls, stop early once hitting already-seen messages.
-                    # For full catch-up scans (max_results >= 100), continue checking all pages so historical gaps (e.g. Nov 13 - Dec 5) are caught!
+                    # For full 1-month catch-up scans (max_results >= 100), check all pages within window!
                     if not is_full_catchup and consecutive_seen >= 30 and scanned_count == 0:
                         break
                     continue
                 consecutive_seen = 0
 
                 try:
-                    # Pre-claim message ingestion
+                    # Pre-claim message ingestion strictly scoped to this connected account
                     await db.ingested_emails.insert_one({
                         "user_id": user_id,
+                        "connected_account": account_email,
                         "provider": "gmail",
                         "message_id": msg_id,
                         "status": "processing",
@@ -865,127 +912,39 @@ class GmailService:
                     msg_url = f"{self.GMAIL_API_BASE}/messages/{msg_id}?format=full"
                     m_resp = await client.get(msg_url, headers=headers)
                     if m_resp.status_code != 200:
-                        await db.ingested_emails.delete_one({"user_id": user_id, "message_id": msg_id, "status": "processing"})
+                        await db.ingested_emails.delete_one({
+                            "user_id": user_id,
+                            "connected_account": account_email,
+                            "message_id": msg_id,
+                            "status": "processing"
+                        })
                         continue
 
                     msg_data = m_resp.json()
                     scanned_count += 1
 
+                    # Hard guard: ensure message truly belongs to INBOX (not archived / All Mail / Sent / Spam / Trash)
+                    msg_labels = msg_data.get("labelIds") or []
+                    if msg_labels and (
+                        "INBOX" not in msg_labels
+                        or "SPAM" in msg_labels
+                        or "TRASH" in msg_labels
+                        or "CATEGORY_PROMOTIONS" in msg_labels
+                        or "CATEGORY_SOCIAL" in msg_labels
+                    ):
+                        await db.ingested_emails.update_one(
+                            {"user_id": user_id, "connected_account": account_email, "message_id": msg_id},
+                            {"$set": {
+                                "is_opportunity": False,
+                                "status": "ignored_not_in_inbox"
+                            }}
+                        )
+                        continue
+
                     headers_list = msg_data.get("payload", {}).get("headers", [])
                     subject = next((h["value"] for h in headers_list if h["name"].lower() == "subject"), "Career Opportunity")
                     from_header = next((h["value"] for h in headers_list if h["name"].lower() == "from"), "recruiter@company.com")
                     date_header = next((h["value"] for h in headers_list if h["name"].lower() == "date"), datetime.now(timezone.utc).isoformat())
-
-                    body_text = self._decode_message_payload(msg_data.get("payload", {}))
-                    if not body_text:
-                        body_text = msg_data.get("snippet", "")
-
-                    # Check if this is an Admit Card / Hall Ticket / Online Assessment notice
-                    is_admit, admit_data = opportunity_agent.is_admit_card(text=body_text, subject=subject)
-                    if is_admit:
-                        from app.database.repositories.application_repository import application_repo
-                        app_id = str(uuid.uuid4())
-                        comp_name = admit_data.get("company") or "Company"
-                        admit_app = {
-                            "_id": app_id,
-                            "user_id": user_id,
-                            "company": comp_name,
-                            "role": admit_data.get("role") or f"Online Assessment ({comp_name})",
-                            "status": "ADMIT_CARD",
-                            "is_admit_card": True,
-                            "application_url": admit_data.get("test_url"),
-                            "admit_card_details": admit_data,
-                            "match_score": 90,
-                            "timeline": [
-                                {
-                                    "title": "🎫 Admit Card / Hall Ticket Issued",
-                                    "description": f"Assessment schedule: {admit_data.get('exam_date')}. Link: {admit_data.get('test_url') or 'See email'}",
-                                    "status_tag": "ADMIT_CARD",
-                                    "timestamp": datetime.now(timezone.utc).isoformat()
-                                }
-                            ],
-                            "created_at": datetime.now(timezone.utc).isoformat(),
-                            "updated_at": datetime.now(timezone.utc).isoformat()
-                        }
-                        await application_repo.create(admit_app)
-                        await db.ingested_emails.update_one(
-                            {"user_id": user_id, "message_id": msg_id},
-                            {"$set": {
-                                "subject": subject,
-                                "from": from_header,
-                                "is_opportunity": False,
-                                "is_admit_card": True,
-                                "status": "admit_card_routed",
-                                "application_id": app_id,
-                                "completed_at": datetime.now(timezone.utc).isoformat()
-                            }}
-                        )
-                        synced_count += 1
-                        continue
-
-                    # Check if this is an Interview Invitation / Technical Challenge Round
-                    is_interview, int_data = opportunity_agent.is_interview_invitation(text=body_text, subject=subject, from_addr=from_header)
-                    if is_interview:
-                        from app.database.repositories.application_repository import application_repo
-                        app_id = str(uuid.uuid4())
-                        comp_name = int_data.get("company") or "Company"
-                        role_name = int_data.get("role") or "Software Developer"
-                        round_name = int_data.get("round_name") or "Technical Challenge Round"
-                        int_date = int_data.get("interview_date") or "Scheduled"
-                        is_attended = int_data.get("is_attended", False)
-
-                        interview_app = {
-                            "_id": app_id,
-                            "user_id": user_id,
-                            "company": comp_name,
-                            "role": role_name,
-                            "round_name": round_name,
-                            "status": int_data.get("status", "INTERVIEW"),
-                            "is_interview": True,
-                            "is_attended": is_attended,
-                            "application_url": int_data.get("meeting_url"),
-                            "google_form_url": int_data.get("meeting_url"),
-                            "interview_details": int_data,
-                            "match_score": 92,
-                            "applied_date": int_date if int_date != "Scheduled" else datetime.now(timezone.utc).strftime("%d %b %Y"),
-                            "timeline": [
-                                {
-                                    "title": f"🎙️ {round_name} {'Completed / Attended' if is_attended else 'Scheduled'}",
-                                    "description": f"Round: {round_name}. Scheduled Date: {int_date}. Company: {comp_name}.",
-                                    "status_tag": int_data.get("status", "INTERVIEW"),
-                                    "timestamp": datetime.now(timezone.utc).isoformat()
-                                }
-                            ],
-                            "created_at": datetime.now(timezone.utc).isoformat(),
-                            "updated_at": datetime.now(timezone.utc).isoformat()
-                        }
-                        await application_repo.create(interview_app)
-                        await db.ingested_emails.update_one(
-                            {"user_id": user_id, "message_id": msg_id},
-                            {"$set": {
-                                "subject": subject,
-                                "from": from_header,
-                                "is_opportunity": False,
-                                "is_interview": True,
-                                "status": "interview_routed",
-                                "application_id": app_id,
-                                "completed_at": datetime.now(timezone.utc).isoformat()
-                            }}
-                        )
-                        synced_count += 1
-                        continue
-
-                    if not self._is_career_relevant(subject, body_text, from_header):
-                        await db.ingested_emails.update_one(
-                            {"user_id": user_id, "message_id": msg_id},
-                            {"$set": {
-                                "subject": subject,
-                                "from": from_header,
-                                "is_opportunity": False,
-                                "status": "ignored_non_career"
-                            }}
-                        )
-                        continue
 
                     # Extract actual email arrival timestamp from Gmail internalDate
                     internal_date_ms = msg_data.get("internalDate")
@@ -999,23 +958,69 @@ class GmailService:
                             pass
                     if not received_at_iso:
                         try:
-                            parsed_date = pyemail.utils.parsedate_to_datetime(date_header)
-                            received_dt = parsed_date.astimezone(timezone.utc)
-                            received_at_iso = received_dt.isoformat()
+                            if date_header:
+                                parsed_date = pyemail.utils.parsedate_to_datetime(date_header)
+                                received_dt = parsed_date.astimezone(timezone.utc)
+                                received_at_iso = received_dt.isoformat()
                         except Exception:
-                            received_at_iso = datetime.now(timezone.utc).isoformat()
+                            received_at_iso = None
 
-                    # Strict Date filter: Only process emails on or after October 1st, 2026
-                    if received_dt and received_dt < OCTOBER_CUTOFF_DATE:
-                        logger.info(f"[GmailService-OAuth] Skipping pre-October 2026 email: {received_dt.isoformat()}")
+                    # Strict Date filter: Only process emails received within the last 1 month (30 days)
+                    if received_dt and received_dt < cutoff_dt:
+                        logger.info(f"[GmailService-OAuth] Skipping email older than {SYNC_LOOKBACK_DAYS} days: {received_dt.isoformat()}")
                         await db.ingested_emails.update_one(
-                            {"user_id": user_id, "message_id": msg_id},
+                            {"user_id": user_id, "connected_account": account_email, "message_id": msg_id},
                             {"$set": {
                                 "subject": subject,
                                 "from": from_header,
                                 "is_opportunity": False,
-                                "status": "ignored_before_october_cutoff",
-                                "reason": "before_october_cutoff"
+                                "status": "ignored_before_1month_cutoff",
+                                "reason": "before_1month_cutoff"
+                            }}
+                        )
+                        continue
+
+                    body_text = self._decode_message_payload(msg_data.get("payload", {}))
+                    if not body_text:
+                        body_text = msg_data.get("snippet", "")
+
+                    # Route Admit Cards / Assessment Links / Interviews / Lifecycle Updates to Application Pipeline
+                    routed = await career_orchestrator.route_pipeline_email(
+                        user_id=user_id,
+                        subject=subject,
+                        body=body_text,
+                        source_email=from_header,
+                        provider_message_id=msg_id,
+                        email_received_at=received_at_iso,
+                        connected_account=account_email,
+                        provider="gmail"
+                    )
+                    if routed:
+                        await db.ingested_emails.update_one(
+                            {"user_id": user_id, "connected_account": account_email, "message_id": msg_id},
+                            {"$set": {
+                                "subject": subject,
+                                "from": from_header,
+                                "is_opportunity": False,
+                                "is_admit_card": bool(routed.get("is_admit_card")),
+                                "is_interview": bool(routed.get("is_interview")),
+                                "status": routed.get("status", "pipeline_updated"),
+                                "application_id": routed.get("application_id"),
+                                "completed_at": datetime.now(timezone.utc).isoformat()
+                            }}
+                        )
+                        if routed.get("status") != "duplicate_skipped":
+                            updated_count += 1
+                        continue
+
+                    if not self._is_career_relevant(subject, body_text, from_header):
+                        await db.ingested_emails.update_one(
+                            {"user_id": user_id, "connected_account": account_email, "message_id": msg_id},
+                            {"$set": {
+                                "subject": subject,
+                                "from": from_header,
+                                "is_opportunity": False,
+                                "status": "ignored_non_career"
                             }}
                         )
                         continue
@@ -1027,12 +1032,12 @@ class GmailService:
                         source_email=from_header,
                         provider_message_id=msg_id,
                         email_received_at=received_at_iso,
-                        connected_account=conn.get("account_email"),
+                        connected_account=account_email,
                         provider="gmail"
                     )
 
                     await db.ingested_emails.update_one(
-                        {"user_id": user_id, "message_id": msg_id},
+                        {"user_id": user_id, "connected_account": account_email, "message_id": msg_id},
                         {"$set": {
                             "subject": subject,
                             "from": from_header,
@@ -1047,29 +1052,36 @@ class GmailService:
                         synced_count += 1
                 except Exception as e:
                     logger.error(f"Error processing Gmail message {msg_id}: {e}")
-                    await db.ingested_emails.delete_one({"user_id": user_id, "message_id": msg_id, "status": "processing"})
+                    await db.ingested_emails.delete_one({
+                        "user_id": user_id,
+                        "connected_account": account_email,
+                        "message_id": msg_id,
+                        "status": "processing"
+                    })
 
         now_iso = datetime.now(timezone.utc).isoformat()
         await db.oauth_connections.update_one(
             {"_id": conn["_id"]},
             {"$set": {"last_synced": now_iso, "needs_reconnect": False, "auth_error": None}}
         )
+        await record_mailbox_synced(user_id, account_email, provider="gmail", synced_at_iso=now_iso)
         # Invalidate Redis opportunities cache for real-time display
-        await redis_manager.delete(f"cache:opps:{user_id}")
+        await invalidate_user_opportunity_cache(user_id, [account_email])
 
         msg_text = (
-            f"Successfully scanned {scanned_count} career emails from {conn.get('account_email')}. Added {synced_count} new opportunities!"
-            if synced_count > 0
-            else f"Scanned {scanned_count} recent emails from {conn.get('account_email')}. No new career opportunities found."
+            f"Successfully scanned {scanned_count} emails from {account_email} (last 30 days). Added {synced_count} opportunities, {updated_count} pipeline updates!"
+            if (synced_count > 0 or updated_count > 0)
+            else f"Scanned {scanned_count} recent emails from {account_email} (last 30 days). No new career opportunities found."
         )
 
         return {
             "success": True,
             "connected": True,
             "provider": "gmail",
-            "account_email": conn.get("account_email"),
+            "account_email": account_email,
             "scanned_count": scanned_count,
             "synced_count": synced_count,
+            "updated_count": updated_count,
             "last_synced": now_iso,
             "message": msg_text
         }

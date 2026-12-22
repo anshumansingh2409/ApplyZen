@@ -10,6 +10,11 @@ from app.database.mongodb import get_database
 from app.ai.agents.orchestrator_agent import career_orchestrator
 from app.core.exceptions import NotFoundError
 from app.cache.redis import redis_manager
+from app.services.inbox_state import (
+    get_active_connected_accounts,
+    build_account_regex_filter,
+    invalidate_user_opportunity_cache,
+)
 
 router = APIRouter(prefix="/opportunities", tags=["Opportunities"])
 
@@ -18,15 +23,24 @@ router = APIRouter(prefix="/opportunities", tags=["Opportunities"])
 async def list_opportunities(current_user: dict = Depends(get_current_user)):
     user_id = current_user["_id"]
     db = get_database()
-    cache_key = f"cache:opps:{user_id}"
 
-    # Fetch opportunities from database
-    opps = await opportunity_repo.list_by_user(user_id)
+    # Strictly show opportunities ONLY when an email account (Gmail / Outlook) is connected
+    active_accounts = await get_active_connected_accounts(user_id)
+    if not active_accounts:
+        return []
+
+    accounts_key = ",".join(sorted(active_accounts))
+    cache_key = f"cache:opps:{user_id}:{accounts_key}"
+
+    # Fetch opportunities strictly scoped to the currently connected mailbox(es)
+    opps = await opportunity_repo.list_by_user(user_id, connected_accounts=active_accounts)
     cleaned_opps = []
     has_cleanup = False
 
     for opp in opps:
         opp["id"] = opp["_id"]
+        opp_account = opp.get("connected_account") or active_accounts[0]
+        opp_provider = opp.get("provider", "gmail")
         text_check = f"{opp.get('company', '')} {opp.get('role', '')} {opp.get('job_title', '')} {opp.get('source_email', '')}".lower()
         if "admit card" in text_check or "hall ticket" in text_check or "hallticket" in text_check:
             has_cleanup = True
@@ -36,17 +50,19 @@ async def list_opportunities(current_user: dict = Depends(get_current_user)):
             await application_repo.create({
                 "_id": app_id,
                 "user_id": user_id,
-                "company": opp.get("company", "Accenture"),
+                "connected_account": opp_account,
+                "provider": opp_provider,
+                "company": opp.get("company", "Company"),
                 "role": opp.get("role", "Admit Card / Online Assessment"),
                 "status": "ADMIT_CARD",
                 "is_admit_card": True,
                 "application_url": opp.get("application_url"),
                 "admit_card_details": {
-                    "company": opp.get("company", "Accenture"),
+                    "company": opp.get("company", "Company"),
                     "role": opp.get("role", "Admit Card / Online Assessment"),
                     "test_url": opp.get("application_url"),
                     "exam_date": opp.get("deadline_raw") or "Scheduled (Check Admit Card)",
-                    "subject": opp.get("job_title") or "Accenture Recruitment Process: Download your Admit Card NOW!"
+                    "subject": opp.get("job_title") or "Admit Card Issued"
                 },
                 "match_score": 90,
                 "timeline": [
@@ -73,11 +89,13 @@ async def list_opportunities(current_user: dict = Depends(get_current_user)):
             comp_name = "Penthara Technologies" if "penthara" in text_check else ("micro1" if "micro1" in text_check else ("Outlier" if "outlier" in text_check else opp.get("company", "Company")))
             round_name = "Technical Challenge Round" if "technical challenge" in text_check else "Interview / Screening Round"
             date_str = opp.get("deadline_raw") or "Scheduled"
-            is_attended = any(d in date_str.lower() for d in ["29 oct", "5 nov", "completed", "attended"])
+            is_attended = any(d in date_str.lower() for d in ["completed", "attended"])
 
             await application_repo.create({
                 "_id": app_id,
                 "user_id": user_id,
+                "connected_account": opp_account,
+                "provider": opp_provider,
                 "company": comp_name,
                 "role": opp.get("role") or "Software Developer Intern",
                 "round_name": round_name,
@@ -95,7 +113,7 @@ async def list_opportunities(current_user: dict = Depends(get_current_user)):
                     "subject": opp.get("job_title")
                 },
                 "match_score": 95,
-                "applied_date": date_str if date_str != "Scheduled" else "29 Oct 2026",
+                "applied_date": date_str if date_str != "Scheduled" else datetime.now(timezone.utc).strftime("%d %b %Y"),
                 "timeline": [
                     {
                         "title": f"🎙️ {round_name} {'Completed / Attended' if is_attended else 'Scheduled'}",
@@ -113,9 +131,9 @@ async def list_opportunities(current_user: dict = Depends(get_current_user)):
         cleaned_opps.append(opp)
 
     if has_cleanup:
-        await redis_manager.delete(cache_key)
+        await invalidate_user_opportunity_cache(user_id, active_accounts)
     else:
-        # Cache cleaned opportunities
+        # Cache cleaned opportunities scoped by connected account(s)
         await redis_manager.set_json(cache_key, cleaned_opps, ex=30)
 
     return cleaned_opps
@@ -154,16 +172,23 @@ async def cleanup_mock_opportunities(current_user: dict = Depends(get_current_us
 @router.delete("/clear-all")
 async def clear_all_opportunities(current_user: dict = Depends(get_current_user)):
     """
-    Clears all opportunities, related applications, notifications, and ingested email cache for the current user.
-    Allows a complete fresh start with their connected mailbox.
+    Clears opportunities, related applications, notifications, and ingested email cache
+    strictly for the currently connected mailbox (preserving other saved accounts' data).
     """
     user_id = current_user["_id"]
     db = get_database()
-    res = await db.opportunities.delete_many({"user_id": user_id})
-    await db.applications.delete_many({"user_id": user_id})
-    await db.ingested_emails.delete_many({"user_id": user_id})
-    await db.notifications.delete_many({"user_id": user_id})
-    await redis_manager.delete(f"cache:opps:{user_id}")
+    active_accounts = await get_active_connected_accounts(user_id)
+    if active_accounts:
+        acc_filter = build_account_regex_filter(active_accounts)
+        scope = {"user_id": user_id, "connected_account": acc_filter}
+    else:
+        scope = {"user_id": user_id}
+
+    res = await db.opportunities.delete_many(scope)
+    await db.applications.delete_many(scope)
+    await db.ingested_emails.delete_many(scope)
+    await db.notifications.delete_many(scope)
+    await invalidate_user_opportunity_cache(user_id, active_accounts)
     return {
         "success": True,
         "deleted_count": res.deleted_count,
@@ -194,7 +219,7 @@ async def delete_opportunity(opportunity_id: str, current_user: dict = Depends(g
         raise NotFoundError("Opportunity not found")
 
     await opportunity_repo.delete(opportunity_id)
-    await redis_manager.delete(f"cache:opps:{user_id}")
+    await invalidate_user_opportunity_cache(user_id, [opp.get("connected_account")] if opp.get("connected_account") else None)
     await redis_manager.delete(f"cache:opp:{opportunity_id}")
     return {"success": True, "message": "Opportunity deleted successfully."}
 
@@ -207,15 +232,19 @@ async def process_email(
 ):
     """
     Simulates or handles incoming email text for opportunity extraction and pipeline initialization.
+    Associates with the user's currently connected email account if one is active.
     """
     user_id = current_user["_id"]
+    active_accounts = await get_active_connected_accounts(user_id)
+    connected_account = active_accounts[0] if active_accounts else None
     result = await career_orchestrator.process_email_opportunity(
         user_id=user_id,
         email_content=email_text,
-        source_email=source_email
+        source_email=source_email,
+        connected_account=connected_account
     )
     # Invalidate cache so latest extracted opps show up immediately
-    await redis_manager.delete(f"cache:opps:{user_id}")
+    await invalidate_user_opportunity_cache(user_id, active_accounts)
     return result
 
 
@@ -246,6 +275,8 @@ async def accept_and_submit_opportunity(
         new_app = {
             "_id": app_id,
             "user_id": user_id,
+            "connected_account": opp.get("connected_account"),
+            "provider": opp.get("provider", "gmail"),
             "opportunity_id": opportunity_id,
             "company": opp.get("company", "Company"),
             "role": opp.get("role", "Software Engineer"),
@@ -286,7 +317,7 @@ async def accept_and_submit_opportunity(
         "status": "APPLIED",
         "updated_at": datetime.now(timezone.utc).isoformat()
     })
-    await redis_manager.delete(f"cache:opps:{user_id}")
+    await invalidate_user_opportunity_cache(user_id, [opp.get("connected_account")] if opp.get("connected_account") else None)
     await redis_manager.delete(f"cache:opp:{opportunity_id}")
     return {"success": True, "status": "SUBMITTED", "message": f"Application for {opp.get('company')} accepted and submitted!"}
 

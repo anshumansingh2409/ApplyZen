@@ -28,6 +28,7 @@ import {
   useLiveNow,
   formatShortEmailDate,
   formatDeadlineLabel,
+  getExactMailUrl,
 } from '../../utils/timeLeft';
 
 const isAdmitCardOpp = (opp) => {
@@ -45,33 +46,11 @@ const isAdmitCardOpp = (opp) => {
 
 
 export default function OpportunitiesPage() {
-  const [opportunities, setOpportunities] = useState(() => {
-    try {
-      const cached = localStorage.getItem('applyzen_cached_opportunities');
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        return parsed
-          .filter((o) => !isAdmitCardOpp(o))
-          .sort((a, b) => {
-            const timeA = new Date(a.email_received_at || a.email_timestamp || a.created_at || 0).getTime();
-            const timeB = new Date(b.email_received_at || b.email_timestamp || b.created_at || 0).getTime();
-            return timeB - timeA;
-          });
-      }
-      return [];
-    } catch {
-      return [];
-    }
-  });
+  const [opportunities, setOpportunities] = useState([]);
   const [search, setSearch] = useState('');
-  const [loading, setLoading] = useState(() => {
-    try {
-      const cached = localStorage.getItem('applyzen_cached_opportunities');
-      return cached && JSON.parse(cached).length > 0 ? false : true;
-    } catch {
-      return true;
-    }
-  });
+  const [loading, setLoading] = useState(true);
+  const [isInboxConnected, setIsInboxConnected] = useState(null); // null = checking, true/false
+  const [connectedAccountEmail, setConnectedAccountEmail] = useState(null);
   const [showIngestModal, setShowIngestModal] = useState(false);
   const [emailText, setEmailText] = useState('');
   const [ingesting, setIngesting] = useState(false);
@@ -84,7 +63,7 @@ export default function OpportunitiesPage() {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [showCustomDate, setShowCustomDate] = useState(false);
-  const PAGE_SIZE = 12;
+  const PAGE_SIZE = 100;
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const nowMs = useLiveNow(1000);
   const [gmailNeedsReconnect, setGmailNeedsReconnect] = useState(false);
@@ -94,11 +73,30 @@ export default function OpportunitiesPage() {
 
   const fetchOpps = async (forceLoading = false) => {
     try {
-      if (forceLoading || opportunities.length === 0) {
+      if (forceLoading) {
         setLoading(true);
       }
+
+      const st = await api.get('/integrations/status').catch(() => null);
+      const gmailOk = Boolean(st?.data?.gmail?.connected && !st?.data?.gmail?.needs_reconnect);
+      const outlookOk = Boolean(st?.data?.outlook?.connected && !st?.data?.outlook?.needs_reconnect);
+      const anyConnected = gmailOk || outlookOk;
+      const activeEmail = gmailOk ? st.data.gmail.account_email : (outlookOk ? st.data.outlook.account_email : null);
+
+      setGmailNeedsReconnect(Boolean(st?.data?.gmail?.needs_reconnect));
+      setIsInboxConnected(anyConnected);
+      setConnectedAccountEmail(activeEmail);
+
+      if (!anyConnected) {
+        setOpportunities([]);
+        try {
+          localStorage.removeItem('applyzen_cached_opportunities');
+        } catch {}
+        return;
+      }
+
       const data = await opportunityService.list();
-      
+
       // Deduplicate opportunities so identical job emails never appear twice
       const seenOpps = new Set();
       const dedupedOpps = [];
@@ -141,17 +139,17 @@ export default function OpportunitiesPage() {
   };
 
   useEffect(() => {
-    fetchOpps();
-
     const checkStatusAndSync = async () => {
+      await fetchOpps(true);
       try {
         const st = await api.get('/integrations/status').catch(() => null);
-        if (st?.data?.gmail?.needs_reconnect) {
-          setGmailNeedsReconnect(true);
-        } else if (st?.data?.gmail?.connected) {
-          setGmailNeedsReconnect(false);
+        const gmailOk = Boolean(st?.data?.gmail?.connected && !st?.data?.gmail?.needs_reconnect);
+        const outlookOk = Boolean(st?.data?.outlook?.connected && !st?.data?.outlook?.needs_reconnect);
+        if (!gmailOk && !outlookOk) {
+          return;
         }
-        const res = await opportunityService.syncEmails('all', 500);
+        const target = gmailOk && outlookOk ? 'all' : (gmailOk ? 'gmail' : 'outlook');
+        const res = await opportunityService.syncEmails(target, 100);
         if (res?.gmail?.needs_reconnect || res?.needs_reconnect) {
           setGmailNeedsReconnect(true);
         }
@@ -159,10 +157,10 @@ export default function OpportunitiesPage() {
       } catch {}
     };
 
-    // Instant sync check on mount
+    // Instant status check & sync on mount
     checkStatusAndSync();
 
-    // Refresh opportunities list every 8s and listen for live updates from DashboardLayout auto-sync
+    // Refresh opportunities list every 8s and listen for live updates from DashboardLayout / Integrations
     const listInterval = setInterval(() => {
       fetchOpps(false);
     }, 8000);
@@ -170,7 +168,15 @@ export default function OpportunitiesPage() {
     const onOppsUpdated = () => {
       fetchOpps(false);
     };
+    const onIntegrationChanged = () => {
+      setOpportunities([]);
+      try {
+        localStorage.removeItem('applyzen_cached_opportunities');
+      } catch {}
+      fetchOpps(true);
+    };
     window.addEventListener('applyzen-opportunities-updated', onOppsUpdated);
+    window.addEventListener('applyzen-integration-changed', onIntegrationChanged);
 
     const fetchProfile = async () => {
       try {
@@ -185,6 +191,7 @@ export default function OpportunitiesPage() {
     return () => {
       clearInterval(listInterval);
       window.removeEventListener('applyzen-opportunities-updated', onOppsUpdated);
+      window.removeEventListener('applyzen-integration-changed', onIntegrationChanged);
     };
   }, []);
 
@@ -392,7 +399,9 @@ export default function OpportunitiesPage() {
         <div>
           <h2 className="text-xl sm:text-2xl font-bold text-gray-900 tracking-tight">Detected Opportunities</h2>
           <p className="text-xs sm:text-sm text-gray-500 mt-1">
-            Career opportunities extracted from your connected Gmail and Outlook inboxes with attached JDs.
+            {connectedAccountEmail
+              ? `Real-time opportunities synced from ${connectedAccountEmail}.`
+              : 'Career opportunities extracted from your connected Gmail and Outlook inboxes with attached JDs.'}
           </p>
         </div>
 
@@ -667,6 +676,40 @@ export default function OpportunitiesPage() {
           <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-[#05603a]" />
           <p className="text-sm">Loading opportunities...</p>
         </div>
+      ) : isInboxConnected === false ? (
+        <div className="bg-white p-12 text-center rounded-2xl border border-dashed border-emerald-200 shadow-2xs space-y-4">
+          <div className="w-12 h-12 rounded-2xl bg-emerald-50 border border-emerald-100 flex items-center justify-center mx-auto">
+            <Mail className="w-6 h-6 text-[#05603a]" />
+          </div>
+          <div className="space-y-1.5">
+            <h3 className="text-base font-bold text-gray-900">
+              {gmailNeedsReconnect ? 'Gmail session expired — reconnect to resume' : 'Connect your Gmail to view opportunities'}
+            </h3>
+            <p className="text-sm text-gray-500 max-w-md mx-auto">
+              Opportunities are shown only while an email inbox is connected. Connect your Gmail to automatically scan the last 1 month and track new career emails in real-time. Reconnecting a previous Gmail restores all its saved opportunities and pipeline data.
+            </p>
+          </div>
+          <div className="flex items-center justify-center gap-3 flex-wrap">
+            {gmailNeedsReconnect ? (
+              <button
+                type="button"
+                onClick={handleReconnectGmail}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
+              >
+                <Mail className="w-4 h-4" />
+                <span>Reconnect Gmail Now</span>
+              </button>
+            ) : (
+              <Link
+                to="/integrations?provider=gmail"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#05603a] hover:bg-[#034a27] text-white text-xs font-bold shadow-xs transition-colors"
+              >
+                <Mail className="w-4 h-4" />
+                <span>Connect Gmail</span>
+              </Link>
+            )}
+          </div>
+        </div>
       ) : filtered.length === 0 ? (
         <div className="bg-white p-12 text-center rounded-2xl border border-gray-100 shadow-2xs space-y-3">
           <Sparkles className="w-10 h-10 text-gray-300 mx-auto" />
@@ -800,13 +843,11 @@ export default function OpportunitiesPage() {
 
                   {(opp.source_email || opp.provider === 'gmail' || opp.provider === 'outlook') && (
                     <a
-                      href={`https://mail.google.com/mail/u/0/#search/${encodeURIComponent(
-                        ((opp.source_email || '').match(/<([^>]+)>/)?.[1] || opp.source_email || '') + ' ' + (opp.company || '')
-                      )}`}
+                      href={getExactMailUrl(opp)}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 text-[10px] text-gray-500 hover:text-blue-600 hover:underline max-w-[240px] truncate transition-colors py-0.5 ml-auto sm:ml-0 whitespace-nowrap"
-                      title={opp.source_email ? `Click to view email in Gmail (${opp.source_email})` : 'Click to view email in Gmail'}
+                      title={opp.source_email ? `Open this exact email in ${opp.provider === 'outlook' ? 'Outlook' : 'Gmail'} (${opp.source_email})` : `Open this exact email in ${opp.provider === 'outlook' ? 'Outlook' : 'Gmail'}`}
                     >
                       <Mail className="w-3 h-3 text-gray-400 shrink-0" />
                       <span className="truncate">
@@ -823,7 +864,7 @@ export default function OpportunitiesPage() {
                 <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                   <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-gray-50 border border-gray-200 text-gray-700 text-[10.5px] sm:text-[11px] font-medium whitespace-nowrap">
                     <Clock className="w-3 h-3 text-[#05603a] shrink-0" />
-                    <span>Arrival: <strong className="font-semibold text-gray-900">{formatShortEmailDate(opp.email_received_at || opp.email_timestamp || opp.created_at) || 'Recent'}</strong></span>
+                    <span>Arrival: <strong className="font-semibold text-gray-900">{formatShortEmailDate(opp.email_received_at || opp.email_timestamp) || 'Not available'}</strong></span>
                   </span>
                   {(() => {
                     const displayDeadline = formatDeadlineLabel(opp.deadline_raw, opp.deadline);

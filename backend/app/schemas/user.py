@@ -16,6 +16,7 @@ class UserBase(BaseModel):
 
 class UserResponse(UserBase):
     id: str
+    avatar_url: Optional[str] = None
     created_at: datetime
     subscription_plan: str = "Free"
     two_factor_enabled: Optional[bool] = False

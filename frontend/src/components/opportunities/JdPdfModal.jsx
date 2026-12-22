@@ -32,7 +32,7 @@ export default function JdPdfModal({ opportunity, isOpen, onClose, onOpenAutofil
 
   const deadline = formatDeadlineLabel(opportunity.deadline_raw, opportunity.deadline);
 
-  const arrivalDate = formatShortEmailDate(opportunity.email_received_at || opportunity.email_timestamp || opportunity.created_at) || 'Recent';
+  const arrivalDate = formatShortEmailDate(opportunity.email_received_at || opportunity.email_timestamp) || 'Not available';
   const formUrl = opportunity.prefilled_url || opportunity.google_form_url || opportunity.application_url;
   const refCode = `GU/T&P/2026/CPD-${String(opportunity.id || opportunity._id || '9241').slice(-5).toUpperCase()}`;
 

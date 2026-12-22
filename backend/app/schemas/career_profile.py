@@ -8,20 +8,27 @@ from app.core.constants import ApplicationMode, FieldPolicy
 
 
 class Education(BaseModel):
-    institution: str
-    degree: str  # "10th", "12th", "Undergraduate", "Postgraduate"
+    institution: str = ""
+    degree: str  # "10th", "12th", "Diploma", "Undergraduate", "Postgraduate", "PhD"
+    degree_name: Optional[str] = None
     board_or_university: Optional[str] = None
     major: Optional[str] = ""
+    stream: Optional[str] = None
+    medium: Optional[str] = None
+    roll_number: Optional[str] = None
+    status: Optional[str] = None  # "Pursuing", "Completed"
+    thesis_title: Optional[str] = None
+    notes: Optional[str] = None
     start_month: Optional[str] = None
     start_year: Optional[int] = None
     end_month: Optional[str] = None
     end_year: Optional[int] = None
-    graduation_year: Optional[int] = 2025
-    score_type: Optional[str] = "cgpa"  # "percentage" or "cgpa"
+    graduation_year: Optional[int] = None
+    score_type: Optional[str] = None  # "percentage" or "cgpa"
     percentage: Optional[float] = None
     cgpa: Optional[float] = None
-    active_backlogs: Optional[int] = 0
-    total_backlogs: Optional[int] = 0
+    active_backlogs: Optional[int] = None
+    total_backlogs: Optional[int] = None
 
 
 class GapYearInfo(BaseModel):

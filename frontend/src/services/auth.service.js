@@ -74,6 +74,7 @@ export const authService = {
   logout() {
     localStorage.removeItem('applyzen_token');
     localStorage.removeItem('applyzen_user');
+    localStorage.removeItem('applyzen_cached_opportunities');
   },
 
   getCurrentUser() {

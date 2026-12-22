@@ -3,6 +3,7 @@ ApplyZen MongoDB Connection and Client Management
 Connects directly to live MongoDB / MongoDB Atlas using the Motor async driver.
 Zero local disk storage: All data is stored in the MongoDB server only.
 """
+import re
 import uuid
 from datetime import datetime
 from typing import Optional, Dict, Any, List
@@ -34,16 +35,35 @@ class InMemoryCollection:
             elif isinstance(v, dict):
                 val = doc.get(k)
                 if "$in" in v:
-                    if val not in v["$in"]:
+                    in_list = v["$in"]
+                    if isinstance(val, list):
+                        if not any(item in in_list for item in val):
+                            return False
+                    elif not any(
+                        (isinstance(pat, re.Pattern) and isinstance(val, str) and pat.search(val)) or val == pat
+                        for pat in in_list
+                    ):
                         return False
                 elif "$ne" in v:
                     if val == v["$ne"]:
+                        return False
+                elif "$regex" in v:
+                    flags = re.IGNORECASE if "i" in str(v.get("$options", "")).lower() else 0
+                    if not isinstance(val, str) or re.search(v["$regex"], val, flags) is None:
+                        return False
+                elif "$exists" in v:
+                    exists = k in doc
+                    if bool(v["$exists"]) != exists:
                         return False
                 else:
                     if val != v:
                         return False
             else:
-                if doc.get(k) != v:
+                val = doc.get(k)
+                if isinstance(val, list) and not isinstance(v, list):
+                    if v not in val:
+                        return False
+                elif val != v:
                     return False
         return True
 
@@ -114,16 +134,22 @@ class InMemoryCollection:
 
     async def update_one(self, query: Dict[str, Any], update: Dict[str, Any], upsert: bool = False):
         set_vals = update.get("$set", {})
+        unset_vals = update.get("$unset", {})
         for doc in self.docs:
             if self._matches(doc, query):
                 doc.update(set_vals)
+                for uk in unset_vals:
+                    doc.pop(uk, None)
                 class UpdateResult:
                     matched_count = 1
                     modified_count = 1
                 return UpdateResult()
         if upsert:
             new_doc = query.copy()
+            new_doc.update(update.get("$setOnInsert", {}))
             new_doc.update(set_vals)
+            for uk in unset_vals:
+                new_doc.pop(uk, None)
             if "_id" not in new_doc:
                 new_doc["_id"] = str(uuid.uuid4())
             self.docs.append(new_doc)
@@ -135,6 +161,22 @@ class InMemoryCollection:
             matched_count = 0
             modified_count = 0
         return NoUpdateResult()
+
+    async def update_many(self, query: Dict[str, Any], update: Dict[str, Any]):
+        set_vals = update.get("$set", {})
+        unset_vals = update.get("$unset", {})
+        matched = 0
+        for doc in self.docs:
+            if self._matches(doc, query):
+                matched += 1
+                doc.update(set_vals)
+                for uk in unset_vals:
+                    doc.pop(uk, None)
+        class UpdateManyResult:
+            def __init__(self, count):
+                self.matched_count = count
+                self.modified_count = count
+        return UpdateManyResult(matched)
 
     async def delete_one(self, query: Dict[str, Any]):
         for i, doc in enumerate(self.docs):

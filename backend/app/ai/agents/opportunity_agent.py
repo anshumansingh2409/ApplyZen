@@ -75,6 +75,17 @@ class CompanyValidator:
         c = re.sub(r'\s*\(previously known as [^)]+\)', '', c, flags=re.IGNORECASE).strip()
         return c.strip()
 
+    NON_COMPANY_SENTENCE_WORDS = {
+        "check", "out", "this", "that", "your", "new", "opening", "openings", "job",
+        "opportunity", "opportunities", "good", "news", "career", "december", "november",
+        "october", "add", "skill", "set", "live", "session", "workshop", "masterclass",
+        "explore", "ready", "final", "call", "chance", "shortlisted", "exclusive",
+        "registered", "here", "here's", "folks", "days", "left", "make", "today", "tomorrow",
+        "hey", "hello", "dear", "complete", "application", "please", "join", "how", "well",
+        "can", "you", "design", "payment", "systems", "analytics", "data", "software",
+        "developer", "engineer", "sdet", "role", "roles", "hiring", "now"
+    }
+
     @classmethod
     def is_valid_company(cls, name: str) -> bool:
         if not name or len(name) < 2 or len(name) > 60:
@@ -84,6 +95,10 @@ class CompanyValidator:
         
         # 0. Verified known companies pass immediately
         if any(kc == low or low.startswith(kc + " ") or low.endswith(" " + kc) for kc in cls.KNOWN_COMPANIES):
+            # Reject full subject sentences that merely contain a known company at the end
+            toks = re.findall(r"[a-zA-Z']+", low)
+            if len(toks) > 4 and any(t in cls.NON_COMPANY_SENTENCE_WORDS for t in toks[:3]):
+                return False
             return True
 
         # 1. Negative check: exact match with junk keywords
@@ -92,6 +107,13 @@ class CompanyValidator:
         
         words = set(re.findall(r'[a-zA-Z]+', low))
         if not words or words.issubset(cls.JUNK_KEYWORDS):
+            return False
+
+        # Reject sentence-like promotional subjects (e.g. "Good News for Your Career This December")
+        toks = re.findall(r"[a-zA-Z']+", low)
+        if len(toks) >= 4 and len(words & cls.NON_COMPANY_SENTENCE_WORDS) >= 2:
+            return False
+        if len(toks) >= 5 and not any(low.endswith(" " + cs) or f" {cs} " in low for cs in cls.CORPORATE_SUFFIXES):
             return False
             
         disqualifiers = [
@@ -258,10 +280,36 @@ class OpportunityAgent:
         "micro1", "outlier", "coderpad", "codility", "hirevue"
     ]
 
+    PROMO_EDTECH_SIGNALS = [
+        "scholarship", "nextgen tech scholarship", "income growth scholarship", "dussehra scholarship",
+        "black friday", "live workshop", "live masterclass", "live session today", "limited to 100 slots",
+        "only 50 seats", "last 6 seats", "we're live now", "we're live!", "qa interview prep workshop",
+        "speak to a counsellor", "just 30 days left to", "15–20 min/day", "15-20 min/day",
+        "personalized prep guide", "personalised prep guide", "from software engineer to ai engineer",
+        "you're registered - here's your link", "join our live workshop", "upgrade your technical skills",
+        "book a free career counselling", "crio live masterclass", "interview prep workshop",
+        "add this to your data analytics skill set", "take your career to the next level"
+    ]
+
+    def _is_edtech_promo(self, text: str = "", subject: str = "", from_addr: str = "") -> bool:
+        combined_low = f"{subject or ''}\n{(text or '')[:1200]}".lower()
+        from_low = (from_addr or "").lower()
+        if any(sig in combined_low for sig in self.PROMO_EDTECH_SIGNALS):
+            return True
+        # Crio marketing senders unless email explicitly mentions a company hiring a real role
+        if any(d in from_low for d in ["@crio.in", "@crio.co.in", "delivery.crio.in"]):
+            has_real_hiring = bool(
+                re.search(r"\b[a-z][a-z0-9&.' ]{1,30}\s+is\s+hiring\b", (text or "")[:1200], re.IGNORECASE)
+            )
+            if not has_real_hiring:
+                return True
+        return False
+
     def is_interview_invitation(self, text: str = "", subject: str = "", from_addr: str = "") -> tuple[bool, Dict[str, Any]]:
         """
         Detects whether an email is an Interview Invitation, Technical Challenge Round, or Assessment Round.
         Supports campus pipe-delimited subjects, direct interview invites, and AI platforms (micro1, Outlier, etc.).
+        Strictly excludes edtech marketing/workshop/scholarship emails.
         Returns (True, details) if detected, otherwise (False, {}).
         """
         subj = (subject or "").strip()
@@ -269,6 +317,10 @@ class OpportunityAgent:
         from_clean = (from_addr or "").lower().strip()
         combined = f"{subj}\n{body}"
         combined_low = combined.lower()
+
+        # Never treat Crio / edtech scholarships, webinars, or job alert blasts as personal interview invites
+        if self._is_edtech_promo(body, subj, from_clean) or any(d in from_clean for d in ["@crio.in", "@crio.co.in", "delivery.crio.in"]):
+            return False, {}
 
         # Check for interview/assessment signals
         has_signal = any(sig in combined_low for sig in self.INTERVIEW_SIGNALS)
@@ -334,21 +386,22 @@ class OpportunityAgent:
                 else:
                     role = "Software Developer Intern"
 
-        # 4. Round name resolution
+        # 4. Round name resolution (require whole-word match so 'hr' never matches inside 'through')
         round_name = round_extracted
         if not round_name:
             m_round = re.search(
-                r'((?:Technical Challenge|Coding Challenge|Technical|HR|Managerial|Behavioral|Screening|AI Technical)\s*(?:Round\s*\d*|Round|Assessment|Challenge|Interview)?)',
+                r'\b((?:Technical Challenge|Coding Challenge|Technical|HR|Managerial|Behavioral|Screening|AI Technical)\s+(?:Round\s*\d*|Assessment|Challenge|Interview))\b',
                 combined,
                 re.IGNORECASE
             )
             round_name = m_round.group(1).strip() if m_round else "Technical Challenge Round"
 
-        # 5. Extract Date
+        # 5. Extract Date (require a genuine month name so "00 PM" / "25 days" / "00 in" never match)
+        month_pat = r'(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)'
         date_patterns = [
-            r'([0-9]{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]+\s+[0-9]{4}(?:[,\s]+[0-9]{1,2}[:.][0-9]{2}\s*(?:AM|PM))?)',
-            r'(?:interview date|exam date|test date|scheduled on|date & time|date)[:\s]+([0-9]{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]+(?:\s+[0-9]{4})?)',
-            r'([0-9]{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]+)'
+            rf'\b([0-9]{{1,2}}(?:st|nd|rd|th)?\s+{month_pat}\s+[0-9]{{4}}(?:[,\s]+[0-9]{{1,2}}[:.][0-9]{{2}}\s*(?:AM|PM))?)\b',
+            rf'(?:interview date|exam date|test date|scheduled on|date & time|date)[:\s]+([0-9]{{1,2}}(?:st|nd|rd|th)?\s+{month_pat}(?:\s+[0-9]{{4}})?)',
+            rf'\b([0-9]{{1,2}}(?:st|nd|rd|th)?\s+{month_pat})\b'
         ]
         interview_date = None
         for pat in date_patterns:
@@ -411,6 +464,10 @@ class OpportunityAgent:
         is_interview, _ = self.is_interview_invitation(text=body_clean, subject=subj_clean, from_addr=from_clean)
         if is_interview:
             return False, "interview_invitation"
+
+        # 0c. Exclude edtech promotional workshops, masterclasses, and scholarships
+        if self._is_edtech_promo(text, subject, from_addr):
+            return False, "edtech_promo"
 
         # 1. Immediate negative exclusion: Security, Login, Authentication
         auth_signals = [
@@ -737,9 +794,9 @@ class OpportunityAgent:
         r'on\s+or\s+before|'
         r'complete\s+(?:your\s+(?:application|registration|form)\s+)?(?:before|by|till|until)|'
         r'fill\s+(?:the\s+)?(?:google\s+)?form\s+(?:before|by|till|until)|'
-        r'(?:window|portal|link|event|drive)\s+(?:will\s+be\s+)?(?:active\s+|open\s+)?(?:closes?\s+)?(?:till|until|on|by)|'
-        r'(?:open|active|available)\s+(?:till|until)|'
-        r'(?:you\s+now\s+have|have|extended)\s+(?:till|until)|'
+        r'(?:window|portal|link)\s+(?:will\s+be\s+)?(?:open\s+)?(?:closes?\s+)?(?:till|until|by)|'
+        r'open\s+(?:till|until)|'
+        r'(?:you\s+now\s+have|extended)\s+(?:till|until)|'
         r'closes?\s+(?:on|by|at|till|until)|closed\s+(?:on|by)|ends?\s+(?:on|by|at)|'
         r'expires?\s+(?:on|by|at)|latest\s+by|hurry[!,\s]+(?:last\s+date|closes?)'
         r')\b'
@@ -1032,8 +1089,9 @@ class OpportunityAgent:
                     raw_str = f"Today ({ref_ist.strftime('%d %b %Y')})"
                 return dt.isoformat(), raw_str
 
+            # Only match explicit deadline-closing durations (never bare "within N days" or "next N days")
             m_rel_num = re.search(
-                r'(?:closes?|ends?|expires?|valid\s+for|within|next)\s+(?:in\s+)?([0-9]{1,2})\s+(hour|hours|hrs|hr|day|days)\b',
+                r'(?:(?:registration|application|form|link|deadline)\s+)?(?:closes?|ends?|expires?|valid\s+for)\s+(?:in\s+|within\s+)?([0-9]{1,2})\s+(hour|hours|hrs|hr|day|days)\b',
                 clean,
                 re.IGNORECASE
             )
@@ -1047,15 +1105,6 @@ class OpportunityAgent:
                     dt = (ref_ist + timedelta(days=qty)).replace(hour=23, minute=59, second=59, microsecond=0)
                     raw_str = dt.strftime('%d %b %Y')
                 return dt.isoformat(), raw_str
-
-            m_next_week = re.search(
-                self.DEADLINE_TRIGGER + self._SEP + r'next\s+week\b',
-                clean,
-                re.IGNORECASE
-            )
-            if m_next_week:
-                dt = (ref_ist + timedelta(days=7)).replace(hour=23, minute=59, second=59, microsecond=0)
-                return dt.isoformat(), f"Next Week ({dt.strftime('%d %b %Y')})"
 
         return None, None
 
@@ -1077,6 +1126,9 @@ class OpportunityAgent:
                     c = CompanyValidator.clean_name(chunk)
                     if CompanyValidator.is_valid_company(c):
                         score = CompanyValidator.score_candidate(c)
+                        c_low = c.lower()
+                        if any(c_low.endswith(" " + cs) or f" {cs} " in c_low for cs in ["pvt ltd", "pvt. ltd.", "private limited", "limited", "ltd.", "ltd", "inc.", "inc"]):
+                            score += 20
                         candidates.append((score, c))
                 break
 
@@ -1163,14 +1215,18 @@ class OpportunityAgent:
             if CompanyValidator.is_valid_company(c):
                 candidates.append((CompanyValidator.score_candidate(c) + 10, c))
 
-        h_m = re.search(r"([A-Za-z0-9\s&.]{2,35})\s+is\s+hiring\s+for", clean_no_html, re.IGNORECASE)
+        h_m = re.search(r"(?:^|\n|\.\s+|,\s+)((?:The\s+)?[A-Z][A-Za-z0-9&.' ]{1,38}?)\s+is\s+hiring\b", clean_no_html)
         if h_m:
             c = CompanyValidator.clean_name(h_m.group(1))
             if CompanyValidator.is_valid_company(c):
                 candidates.append((CompanyValidator.score_candidate(c) + 15, c))
 
-        # 4. Check display name from source_email if not generic
-        if source_email:
+        # 4. Check display name from source_email ONLY if not an intermediary / Crio / personal-first-name sender
+        intermediary_sender = bool(source_email and any(
+            d in source_email.lower()
+            for d in ["crio.in", "crio.co.in", "mycareernet", "joinsuperset", "internshala", "naukri", "unstop", "galgotiasuniversity", "foundjobs", "jobsence"]
+        ))
+        if source_email and not intermediary_sender:
             disp_match = re.search(r"^([^<@]+)<", source_email)
             if disp_match:
                 cand_disp = CompanyValidator.clean_name(
@@ -1199,7 +1255,7 @@ class OpportunityAgent:
         if at_m:
             c = CompanyValidator.clean_name(at_m.group(1))
             if CompanyValidator.is_valid_company(c):
-                candidates.append((CompanyValidator.score_candidate(c) + 10, c))
+                candidates.append((CompanyValidator.score_candidate(c) + 25, c))
 
         # 6. Fallback well-known companies match against body (ignoring URLs and tool names like Google Form / Microsoft Teams)
         body_for_company_scan = re.sub(r"https?://\S+", " ", clean_no_html)
@@ -1281,7 +1337,7 @@ class OpportunityAgent:
         """
         # Subject line extraction
         subject_line = ""
-        subj_m = re.search(r"^Subject:\s*(.+)$", text, re.MULTILINE | re.IGNORECASE)
+        subj_m = re.search(r"^[ \t]*Subject:\s*(.+)$", text, re.MULTILINE | re.IGNORECASE)
         if subj_m:
             subject_line = subj_m.group(1).strip()
 
@@ -1299,10 +1355,10 @@ class OpportunityAgent:
         # 4. Fallback URL extraction
         application_url = google_form_url
         if not application_url:
-            url_match = re.search(r"https?://[^\s<>\"']+", text)
-            application_url = url_match.group(0) if url_match else None
+            url_match = re.search(r"https?://[^\s<>\"')]+", text)
+            application_url = url_match.group(0).rstrip(".,;)\"'>") if url_match else None
 
-        # 4b. Compute email timestamp before deadline parsing (needed for relative deadlines)
+        # 4b. Compute genuine email arrival timestamp before deadline parsing (never fabricate now())
         final_email_time = email_received_at
         if not final_email_time:
             date_m = re.search(r"^Date:\s*(.+)$", text, re.MULTILINE | re.IGNORECASE)
@@ -1313,14 +1369,13 @@ class OpportunityAgent:
                     final_email_time = dt.astimezone(timezone.utc).isoformat()
                 except Exception:
                     pass
-        if not final_email_time:
-            final_email_time = datetime.now(timezone.utc).isoformat()
 
         ref_dt = None
-        try:
-            ref_dt = datetime.fromisoformat(str(final_email_time).replace("Z", "+00:00"))
-        except Exception:
-            ref_dt = datetime.now(timezone.utc)
+        if final_email_time:
+            try:
+                ref_dt = datetime.fromisoformat(str(final_email_time).replace("Z", "+00:00"))
+            except Exception:
+                ref_dt = None
 
         # 5. Extract Deadline strictly from email text (do not invent default deadline if not provided)
         deadline_iso, deadline_raw = self.parse_deadline(text, reference_dt=ref_dt)
@@ -1393,6 +1448,7 @@ class OpportunityAgent:
             "graduation_year_required": grad_year,
             "degree_requirements": ["B.Tech", "B.E.", "M.Tech", "B.S. in CS or related field"],
             "source_email": source_email,
+            "email_subject": subject_line or None,
             "provider_message_id": provider_message_id,
             "provider": provider or "gmail",
             "connected_account": connected_account,

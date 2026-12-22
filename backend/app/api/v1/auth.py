@@ -89,6 +89,7 @@ async def get_me(current_user: dict = Depends(get_current_user)):
         "email": current_user["email"],
         "username": current_user.get("username") or current_user.get("email", "").split("@")[0],
         "full_name": current_user.get("full_name", ""),
+        "avatar_url": current_user.get("avatar_url"),
         "role": current_user.get("role", "Software Engineer"),
         "is_active": current_user.get("is_active", True),
         "created_at": current_user.get("created_at"),

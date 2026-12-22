@@ -93,12 +93,18 @@ export default function IntegrationsPage() {
 
     googleAuthClient.connectGmailInbox({
       onSuccess: async (data) => {
+        try {
+          localStorage.removeItem('applyzen_cached_opportunities');
+        } catch {}
+        window.dispatchEvent(new CustomEvent('applyzen-integration-changed'));
+        window.dispatchEvent(new CustomEvent('applyzen-opportunities-updated'));
         const count = data?.synced_count ?? 0;
+        const updated = data?.updated_count ?? 0;
         setMessage(
           data?.message ||
-          (count > 0
-            ? `Successfully connected Gmail (${data.account_email})! Ingested ${count} new opportunities.`
-            : `Successfully connected Gmail (${data.account_email})! Monitoring for incoming career emails.`)
+          (count > 0 || updated > 0
+            ? `Successfully connected Gmail (${data.account_email})! Found ${count} opportunities and ${updated} pipeline updates.`
+            : `Successfully connected Gmail (${data.account_email})! Monitoring last 1 month and incoming emails in real-time.`)
         );
         setConnecting(false);
         await fetchStatus();
@@ -125,11 +131,17 @@ export default function IntegrationsPage() {
         email: appEmail.trim(),
         app_password: appPassword.trim()
       });
+      try {
+        localStorage.removeItem('applyzen_cached_opportunities');
+      } catch {}
+      window.dispatchEvent(new CustomEvent('applyzen-integration-changed'));
+      window.dispatchEvent(new CustomEvent('applyzen-opportunities-updated'));
       const count = res.data?.synced_count ?? 0;
+      const updated = res.data?.updated_count ?? 0;
       setMessage(
         res.data?.message ||
-        (count > 0
-          ? `Successfully connected Gmail (${res.data.account_email}) via App Password! Ingested ${count} opportunities.`
+        (count > 0 || updated > 0
+          ? `Successfully connected Gmail (${res.data.account_email}) via App Password! Found ${count} opportunities and ${updated} pipeline updates.`
           : `Successfully connected Gmail (${res.data.account_email}) via App Password!`)
       );
       setShowAppPasswordModal(false);
@@ -153,11 +165,12 @@ export default function IntegrationsPage() {
     setErrorMsg('');
     try {
       const res = await opportunityService.syncEmails('gmail');
-      if (res.synced_count > 0) {
-        setMessage(`Scanned ${res.scanned_count} career emails from ${res.account_email}. Extracted ${res.synced_count} new opportunities!`);
+      if (res.synced_count > 0 || res.updated_count > 0) {
+        setMessage(`Scanned ${res.scanned_count} emails from ${res.account_email}. Added ${res.synced_count || 0} opportunities, ${res.updated_count || 0} pipeline updates!`);
       } else {
         setMessage(res.message || `Scanned Gmail inbox for ${res.account_email}. No new career opportunities found.`);
       }
+      window.dispatchEvent(new CustomEvent('applyzen-opportunities-updated'));
       await fetchStatus();
     } catch (err) {
       setErrorMsg(err.response?.data?.message || err.response?.data?.detail || 'Gmail sync failed.');
@@ -167,7 +180,7 @@ export default function IntegrationsPage() {
   };
 
   const handleDisconnectGmail = async () => {
-    if (!window.confirm('Are you sure you want to disconnect your Gmail account? You can reconnect anytime.')) {
+    if (!window.confirm('Are you sure you want to disconnect your Gmail account? Opportunities & pipeline data will be hidden until you reconnect this Gmail (nothing is deleted).')) {
       return;
     }
     setDisconnectingGmail(true);
@@ -175,7 +188,12 @@ export default function IntegrationsPage() {
     setMessage('');
     try {
       await api.post('/integrations/google/disconnect');
-      setMessage('Gmail account disconnected successfully.');
+      try {
+        localStorage.removeItem('applyzen_cached_opportunities');
+      } catch {}
+      window.dispatchEvent(new CustomEvent('applyzen-integration-changed'));
+      window.dispatchEvent(new CustomEvent('applyzen-opportunities-updated'));
+      setMessage('Gmail account disconnected. Opportunities and pipeline are hidden; reconnect the same Gmail anytime to restore them as-is.');
       await fetchStatus();
     } catch (err) {
       setErrorMsg(err.response?.data?.detail || err.response?.data?.message || 'Failed to disconnect Gmail.');
@@ -192,6 +210,11 @@ export default function IntegrationsPage() {
 
     microsoftAuthClient.connectOutlookInbox({
       onSuccess: async (data) => {
+        try {
+          localStorage.removeItem('applyzen_cached_opportunities');
+        } catch {}
+        window.dispatchEvent(new CustomEvent('applyzen-integration-changed'));
+        window.dispatchEvent(new CustomEvent('applyzen-opportunities-updated'));
         setMessage(`Successfully connected Outlook: ${data.account_email}! Ready to sync.`);
         setOutlookConnecting(false);
         await fetchStatus();
@@ -221,6 +244,11 @@ export default function IntegrationsPage() {
         email: outlookAppEmail.trim(),
         app_password: outlookAppPassword.trim()
       });
+      try {
+        localStorage.removeItem('applyzen_cached_opportunities');
+      } catch {}
+      window.dispatchEvent(new CustomEvent('applyzen-integration-changed'));
+      window.dispatchEvent(new CustomEvent('applyzen-opportunities-updated'));
       setMessage(`Successfully connected Outlook via App Password: ${res.data.account_email}!`);
       setShowOutlookAppPasswordModal(false);
       setOutlookAppPassword('');
@@ -241,6 +269,11 @@ export default function IntegrationsPage() {
     setMessage('');
     try {
       await api.post('/integrations/microsoft/disconnect');
+      try {
+        localStorage.removeItem('applyzen_cached_opportunities');
+      } catch {}
+      window.dispatchEvent(new CustomEvent('applyzen-integration-changed'));
+      window.dispatchEvent(new CustomEvent('applyzen-opportunities-updated'));
       setMessage('Outlook account disconnected successfully.');
       await fetchStatus();
     } catch (err) {
@@ -289,11 +322,12 @@ export default function IntegrationsPage() {
     try {
       const targetProvider = isGmail && isOutlook ? 'all' : (isOutlook ? 'outlook' : 'gmail');
       const res = await opportunityService.syncEmails(targetProvider);
-      if (res.synced_count > 0) {
-        setMessage(`Scanned connected inboxes. Extracted ${res.synced_count} new career opportunities!`);
+      if (res.synced_count > 0 || res.updated_count > 0) {
+        setMessage(`Scanned connected inboxes. Extracted ${res.synced_count || 0} opportunities and ${res.updated_count || 0} pipeline updates!`);
       } else {
         setMessage(res.message || 'Scanned connected inboxes. No new career opportunities found.');
       }
+      window.dispatchEvent(new CustomEvent('applyzen-opportunities-updated'));
       await fetchStatus();
     } catch (err) {
       setErrorMsg(err.response?.data?.message || err.response?.data?.detail || 'Inbox sync failed.');

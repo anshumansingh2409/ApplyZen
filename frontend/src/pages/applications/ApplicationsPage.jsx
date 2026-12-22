@@ -8,9 +8,11 @@ import {
   RefreshCw,
   ExternalLink,
   Sparkles,
-  Clock
+  Clock,
+  Mail
 } from 'lucide-react';
 import { applicationService } from '../../services/application.service';
+import api from '../../services/api';
 import AdmitCardModal from '../../components/applications/AdmitCardModal';
 
 export default function ApplicationsPage() {
@@ -18,12 +20,26 @@ export default function ApplicationsPage() {
   const [activeTab, setActiveTab] = useState('ALL');
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
+  const [isInboxConnected, setIsInboxConnected] = useState(null);
+  const [connectedAccountEmail, setConnectedAccountEmail] = useState(null);
   const [selectedAdmitCard, setSelectedAdmitCard] = useState(null);
 
   const fetchApps = async () => {
     try {
+      const st = await api.get('/integrations/status').catch(() => null);
+      const gmailOk = Boolean(st?.data?.gmail?.connected && !st?.data?.gmail?.needs_reconnect);
+      const outlookOk = Boolean(st?.data?.outlook?.connected && !st?.data?.outlook?.needs_reconnect);
+      const anyConnected = gmailOk || outlookOk;
+      setIsInboxConnected(anyConnected);
+      setConnectedAccountEmail(gmailOk ? st.data.gmail.account_email : (outlookOk ? st.data.outlook.account_email : null));
+
+      if (!anyConnected) {
+        setApplications([]);
+        return;
+      }
+
       const data = await applicationService.list();
-      
+
       // Deduplicate applications
       const seen = new Set();
       const deduped = [];
@@ -47,6 +63,22 @@ export default function ApplicationsPage() {
 
   useEffect(() => {
     fetchApps();
+
+    const onUpdated = () => fetchApps();
+    const onIntegrationChanged = () => {
+      setApplications([]);
+      setLoading(true);
+      fetchApps();
+    };
+    window.addEventListener('applyzen-opportunities-updated', onUpdated);
+    window.addEventListener('applyzen-integration-changed', onIntegrationChanged);
+    const interval = setInterval(fetchApps, 10000);
+
+    return () => {
+      window.removeEventListener('applyzen-opportunities-updated', onUpdated);
+      window.removeEventListener('applyzen-integration-changed', onIntegrationChanged);
+      clearInterval(interval);
+    };
   }, []);
 
   const isAdmitCard = (app) =>
@@ -91,7 +123,9 @@ export default function ApplicationsPage() {
         <div>
           <h2 className="text-2xl font-bold text-gray-900 tracking-tight">Application Pipeline</h2>
           <p className="text-sm text-gray-500 mt-1">
-            Autonomous form autofill & submission. Track recruitment drives, assessments, and verified hall tickets/admit cards.
+            {connectedAccountEmail
+              ? `Live pipeline synced for ${connectedAccountEmail}. Admit cards, assessment links & status updates arrive automatically.`
+              : 'Autonomous form autofill & submission. Track recruitment drives, assessments, and verified hall tickets/admit cards.'}
           </p>
         </div>
 
@@ -137,6 +171,25 @@ export default function ApplicationsPage() {
         <div className="text-center py-20 text-gray-400">
           <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-[#05603a]" />
           <p className="text-sm">Loading applications...</p>
+        </div>
+      ) : isInboxConnected === false ? (
+        <div className="bg-white p-12 text-center rounded-2xl border border-dashed border-emerald-200 shadow-2xs space-y-4">
+          <div className="w-12 h-12 rounded-2xl bg-emerald-50 border border-emerald-100 flex items-center justify-center mx-auto">
+            <Mail className="w-6 h-6 text-[#05603a]" />
+          </div>
+          <div className="space-y-1.5">
+            <h3 className="text-base font-bold text-gray-900">Connect your Gmail to view application pipeline</h3>
+            <p className="text-sm text-gray-500 max-w-md mx-auto">
+              Application pipeline data (including admit cards, assessments, and interviews) is tied to your connected Gmail account. Reconnecting a previous Gmail restores its entire pipeline automatically.
+            </p>
+          </div>
+          <Link
+            to="/integrations?provider=gmail"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#05603a] hover:bg-[#034a27] text-white text-xs font-bold shadow-xs transition-colors"
+          >
+            <Mail className="w-4 h-4" />
+            <span>Connect Gmail</span>
+          </Link>
         </div>
       ) : filtered.length === 0 ? (
         <div className="bg-white p-12 text-center rounded-2xl border border-gray-100 shadow-2xs space-y-3">

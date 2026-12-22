@@ -17,15 +17,44 @@ async def setup_indexes(db):
         await db.resumes.create_index([("user_id", 1), ("is_preferred", 1)])
 
         # Opportunities
+        try:
+            existing_opp_indexes = await db.opportunities.index_information()
+            old_opp_msg_idx = existing_opp_indexes.get("user_id_1_provider_message_id_1")
+            if old_opp_msg_idx:
+                await db.opportunities.drop_index("user_id_1_provider_message_id_1")
+                logger.info("Dropped legacy user_id_1_provider_message_id_1 index on opportunities.")
+        except Exception as idx_err:
+            logger.debug(f"Opportunity index inspect note: {idx_err}")
+
         await db.opportunities.create_index([("user_id", 1), ("company", 1), ("role", 1)])
         await db.opportunities.create_index([("user_id", 1), ("created_at", -1)])
         await db.opportunities.create_index([("user_id", 1), ("email_received_at", -1)])
-        await db.opportunities.create_index([("user_id", 1), ("provider_message_id", 1)], unique=True, sparse=True)
+        await db.opportunities.create_index([("user_id", 1), ("connected_account", 1), ("email_received_at", -1)])
+        await db.opportunities.create_index(
+            [("user_id", 1), ("connected_account", 1), ("provider_message_id", 1)],
+            unique=True,
+            sparse=True
+        )
         await db.opportunities.create_index([("deadline", 1)])
 
-        # Ingested Emails (Fast deduplication & incremental tracking)
-        await db.ingested_emails.create_index([("user_id", 1), ("message_id", 1)], unique=True)
-        await db.ingested_emails.create_index([("user_id", 1), ("ingested_at", -1)])
+        # Ingested Emails (Fast deduplication & incremental tracking scoped per connected mailbox)
+        try:
+            existing_ing_indexes = await db.ingested_emails.index_information()
+            old_ing_idx = existing_ing_indexes.get("user_id_1_message_id_1")
+            if old_ing_idx:
+                await db.ingested_emails.drop_index("user_id_1_message_id_1")
+                logger.info("Dropped legacy user_id_1_message_id_1 index on ingested_emails.")
+        except Exception as idx_err:
+            logger.debug(f"Ingested emails index inspect note: {idx_err}")
+
+        await db.ingested_emails.create_index([("user_id", 1), ("connected_account", 1), ("message_id", 1)], unique=True)
+        await db.ingested_emails.create_index([("user_id", 1), ("connected_account", 1), ("ingested_at", -1)])
+
+        # Per-Mailbox Sync Checkpoints (preserves disconnect/last-sync timestamp across account switches)
+        await db.mailbox_sync_state.create_index(
+            [("user_id", 1), ("provider", 1), ("account_email", 1)],
+            unique=True
+        )
 
         # Applications
         try:
@@ -42,6 +71,7 @@ async def setup_indexes(db):
             unique=True,
             partialFilterExpression={"opportunity_id": {"$type": "string"}}
         )
+        await db.applications.create_index([("user_id", 1), ("connected_account", 1), ("updated_at", -1)])
         await db.applications.create_index([("status", 1)])
         await db.applications.create_index([("deadline", 1)])
 

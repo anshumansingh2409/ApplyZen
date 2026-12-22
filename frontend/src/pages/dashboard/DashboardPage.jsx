@@ -95,13 +95,15 @@ export default function DashboardPage() {
     };
     fetchData();
 
-    // Instant refresh when background inbox polling detects new items
+    // Instant refresh when background inbox polling or Gmail integration changes
     window.addEventListener('applyzen-opportunities-updated', fetchData);
+    window.addEventListener('applyzen-integration-changed', fetchData);
 
     // Poll every 8 seconds for real-time dashboard telemetry
     const interval = setInterval(fetchData, 8000);
     return () => {
       window.removeEventListener('applyzen-opportunities-updated', fetchData);
+      window.removeEventListener('applyzen-integration-changed', fetchData);
       clearInterval(interval);
     };
   }, []);

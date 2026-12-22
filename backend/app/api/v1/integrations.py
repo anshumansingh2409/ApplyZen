@@ -12,6 +12,7 @@ from app.auth.dependencies import get_current_user
 from app.database.mongodb import get_database
 from app.services.gmail_service import gmail_service
 from app.services.outlook_service import outlook_service
+from app.services.inbox_state import eval_conn_health, invalidate_user_opportunity_cache
 from app.core.logging import logger
 
 router = APIRouter(prefix="/integrations", tags=["Integrations"])
@@ -36,45 +37,7 @@ class AppPasswordPayload(BaseModel):
 
 
 def _eval_conn_health(conn: Optional[dict]) -> Dict[str, Any]:
-    if not conn:
-        return {
-            "connected": False,
-            "needs_reconnect": False,
-            "auth_error": None,
-            "account_email": None,
-            "account_name": None,
-            "last_synced": None,
-            "connected_at": None,
-            "auth_type": None
-        }
-
-    needs_reconnect = bool(conn.get("needs_reconnect"))
-    auth_error = conn.get("auth_error")
-
-    # Check if OAuth access token expired and there is no refresh_token to renew it
-    if not needs_reconnect and conn.get("auth_type") == "oauth" and not conn.get("refresh_token"):
-        exp_str = conn.get("token_expires_at")
-        if exp_str:
-            try:
-                exp_dt = datetime.fromisoformat(str(exp_str).replace("Z", "+00:00"))
-                if exp_dt.tzinfo is None:
-                    exp_dt = exp_dt.replace(tzinfo=timezone.utc)
-                if datetime.now(timezone.utc) >= exp_dt:
-                    needs_reconnect = True
-                    auth_error = auth_error or "OAuth session expired. Please reconnect to resume automatic email sync."
-            except Exception:
-                pass
-
-    return {
-        "connected": not needs_reconnect,
-        "needs_reconnect": needs_reconnect,
-        "auth_error": auth_error,
-        "account_email": conn.get("account_email"),
-        "account_name": conn.get("account_name"),
-        "last_synced": conn.get("last_synced"),
-        "connected_at": conn.get("connected_at"),
-        "auth_type": conn.get("auth_type")
-    }
+    return eval_conn_health(conn)
 
 
 @router.get("/status")
@@ -126,23 +89,36 @@ async def connect_google_inbox(
         else:
             raise HTTPException(status_code=400, detail="access_token or code is required.")
         
-        # Immediate auto-sync upon connection (safeguarded)
+        # Immediate auto-sync of the last 1 month upon connection (safeguarded)
         synced_count = 0
+        updated_count = 0
         sync_res = {}
         try:
-            sync_res = await gmail_service.sync_emails(user_id=user_id, max_results=150)
+            sync_res = await gmail_service.sync_emails(user_id=user_id, max_results=300)
             synced_count = sync_res.get("synced_count", 0)
+            updated_count = sync_res.get("updated_count", 0)
         except Exception as sync_err:
             logger.warning(f"Initial post-connect sync warning: {sync_err}")
-            sync_res = {"success": True, "synced_count": 0, "message": "Connected! Scanning inbox in background."}
+            sync_res = {"success": True, "synced_count": 0, "updated_count": 0, "message": "Connected! Scanning last 30 days in background."}
 
+        await invalidate_user_opportunity_cache(user_id, [result.get("previous_email"), result.get("account_email")])
         result["sync"] = sync_res
         result["synced_count"] = synced_count
-        result["message"] = (
-            f"Gmail connected! Ingested {synced_count} new career opportunities."
-            if synced_count > 0
-            else "Gmail connected successfully! Monitoring for incoming career emails."
+        result["updated_count"] = updated_count
+        switched_note = (
+            f" Switched from {result.get('previous_email')} (its data is safely saved if you reconnect it later)."
+            if result.get("switched_account") and result.get("previous_email")
+            else ""
         )
+        if synced_count > 0 or updated_count > 0:
+            result["message"] = (
+                f"Gmail connected ({result.get('account_email')})! Scanned last 1 month: "
+                f"found {synced_count} opportunities and {updated_count} pipeline updates.{switched_note}"
+            )
+        else:
+            result["message"] = (
+                f"Gmail connected ({result.get('account_email')})! Monitoring last 1 month and incoming emails in real-time.{switched_note}"
+            )
         return result
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
@@ -206,23 +182,36 @@ async def connect_gmail_app_password(
             email_address=payload.email,
             app_password=payload.app_password
         )
-        # Immediate auto-sync upon connection (safeguarded)
+        # Immediate auto-sync of the last 1 month upon connection (safeguarded)
         synced_count = 0
+        updated_count = 0
         sync_res = {}
         try:
-            sync_res = await gmail_service.sync_emails(user_id=user_id, max_results=150)
+            sync_res = await gmail_service.sync_emails(user_id=user_id, max_results=300)
             synced_count = sync_res.get("synced_count", 0)
+            updated_count = sync_res.get("updated_count", 0)
         except Exception as sync_err:
             logger.warning(f"Initial post-connect sync warning: {sync_err}")
-            sync_res = {"success": True, "synced_count": 0, "message": "Connected! Scanning inbox in background."}
+            sync_res = {"success": True, "synced_count": 0, "updated_count": 0, "message": "Connected! Scanning last 30 days in background."}
 
+        await invalidate_user_opportunity_cache(user_id, [conn_res.get("previous_email"), conn_res.get("account_email")])
         conn_res["sync"] = sync_res
         conn_res["synced_count"] = synced_count
-        conn_res["message"] = (
-            f"Gmail connected via App Password! Ingested {synced_count} new career opportunities."
-            if synced_count > 0
-            else "Gmail connected via App Password! Monitoring for incoming career emails."
+        conn_res["updated_count"] = updated_count
+        switched_note = (
+            f" Switched from {conn_res.get('previous_email')} (its data is safely saved if you reconnect it later)."
+            if conn_res.get("switched_account") and conn_res.get("previous_email")
+            else ""
         )
+        if synced_count > 0 or updated_count > 0:
+            conn_res["message"] = (
+                f"Gmail connected via App Password ({conn_res.get('account_email')})! Scanned last 1 month: "
+                f"found {synced_count} opportunities and {updated_count} pipeline updates.{switched_note}"
+            )
+        else:
+            conn_res["message"] = (
+                f"Gmail connected via App Password ({conn_res.get('account_email')})! Monitoring last 1 month and incoming emails in real-time.{switched_note}"
+            )
         return conn_res
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
@@ -329,7 +318,8 @@ async def sync_inboxes(
                 "success": True,
                 "gmail": gmail_res,
                 "outlook": outlook_res,
-                "synced_count": gmail_res.get("synced_count", 0) + outlook_res.get("synced_count", 0)
+                "synced_count": gmail_res.get("synced_count", 0) + outlook_res.get("synced_count", 0),
+                "updated_count": gmail_res.get("updated_count", 0) + outlook_res.get("updated_count", 0)
             }
         else:
             return {

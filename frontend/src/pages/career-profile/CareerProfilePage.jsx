@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   User,
@@ -19,18 +19,25 @@ import {
   Building,
   Camera,
   Upload,
-  Check
+  Check,
+  Pencil,
+  ExternalLink,
+  ShieldCheck,
+  Link2
 } from 'lucide-react';
 import { profileService } from '../../services/assistant.service';
+import { useAuth } from '../../context/AuthContext';
+import { calculateProfileCompletion } from '../../utils/profileCompletion';
+import EducationSection from '../../components/career-profile/EducationSection';
 
 const TABS = [
-  { id: 'personal', label: 'Personal & Contact', icon: User },
-  { id: 'work_auth', label: 'Work Auth & Pay', icon: DollarSign },
-  { id: 'experience', label: 'Work Experience', icon: Briefcase },
-  { id: 'projects', label: 'Projects', icon: Layers },
-  { id: 'education', label: 'Education & Gaps', icon: GraduationCap },
+  { id: 'personal', label: 'Basic Details', icon: User },
+  { id: 'education', label: 'Education Details', icon: GraduationCap },
+  { id: 'experience', label: 'Internship & Work Ex', icon: Briefcase },
   { id: 'skills', label: 'Skills & Languages', icon: Code },
+  { id: 'projects', label: 'Projects', icon: Layers },
   { id: 'portfolios', label: 'Links & Portfolios', icon: Globe },
+  { id: 'work_auth', label: 'Work Auth & Pay', icon: DollarSign },
   { id: 'eeo', label: 'EEO & Disclosures', icon: Shield },
   { id: 'policies', label: 'AI Policies', icon: Sparkles },
 ];
@@ -59,6 +66,8 @@ const MONTHS = [
 ];
 
 export default function CareerProfilePage() {
+  const { user, updateUser } = useAuth();
+  const avatarDirtyRef = useRef(false);
   const [searchParams] = useSearchParams();
   const initialTab = searchParams.get('tab') || 'personal';
   const [profile, setProfile] = useState(null);
@@ -66,6 +75,7 @@ export default function CareerProfilePage() {
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
   const [activeTab, setActiveTab] = useState(initialTab);
+  const [isEditingBasic, setIsEditingBasic] = useState(false);
   const [newSkill, setNewSkill] = useState({ name: '', category: 'Technical', level: 'Intermediate' });
 
   useEffect(() => {
@@ -127,62 +137,32 @@ export default function CareerProfilePage() {
             { name: 'English', proficiency: 'Fluent' },
             { name: 'Hindi', proficiency: 'Native' }
           ],
-          education: Array.isArray(data.education) && data.education.length > 0
-            ? data.education.map((edu) => {
-                const deg = edu.degree || 'Undergraduate';
-                let inst = edu.institution || '';
-                // Never auto-fill dummy institution or leak university names into school entries
-                if (inst === 'National Institute of Technology' || inst === 'Galgotias University') {
-                  inst = '';
-                }
-                if ((deg === '10th' || deg === '12th') && (inst.toLowerCase().includes('university') || inst.toLowerCase().includes('polytechnic') || inst.toLowerCase().includes('campus'))) {
-                  inst = '';
-                }
-                let major = edu.major || '';
-                if (deg === '10th') {
-                  major = '';
-                } else if (deg === '12th' && (major.includes('Engineering') || major.includes('Computer Science'))) {
-                  major = 'Science (PCM)';
-                }
-                let endYr = edu.end_year || edu.graduation_year || null;
-                if ((deg === '10th' || deg === '12th') && endYr && endYr > 2024) {
-                  endYr = null;
-                }
-                return {
-                  degree: deg,
-                  institution: inst,
-                  board_or_university: edu.board_or_university || '',
-                  major,
-                  start_month: edu.start_month || '',
-                  start_year: edu.start_year || null,
-                  end_month: edu.end_month || '',
-                  end_year: endYr,
-                  graduation_year: endYr,
-                  score_type: edu.score_type || (deg === '10th' || deg === '12th' || deg === 'Diploma' ? 'percentage' : 'cgpa'),
-                  cgpa: edu.cgpa ?? null,
-                  percentage: edu.percentage ?? null,
-                  active_backlogs: edu.active_backlogs ?? 0,
-                  total_backlogs: edu.total_backlogs ?? 0
-                };
-              })
-            : [
-                {
-                  degree: 'Undergraduate',
-                  institution: '',
-                  board_or_university: '',
-                  major: '',
-                  start_month: 'August',
-                  start_year: null,
-                  end_month: 'May',
-                  end_year: null,
-                  graduation_year: null,
-                  score_type: 'cgpa',
-                  cgpa: null,
-                  percentage: null,
-                  active_backlogs: 0,
-                  total_backlogs: 0
-                }
-              ],
+          education: Array.isArray(data.education)
+            ? data.education.map((edu) => ({
+                ...edu,
+                degree: edu.degree || '',
+                degree_name: edu.degree_name || '',
+                institution: edu.institution || '',
+                board_or_university: edu.board_or_university || '',
+                major: edu.major || '',
+                stream: edu.stream || '',
+                medium: edu.medium || '',
+                roll_number: edu.roll_number || '',
+                status: edu.status || '',
+                thesis_title: edu.thesis_title || '',
+                notes: edu.notes || '',
+                start_month: edu.start_month || '',
+                start_year: edu.start_year ?? null,
+                end_month: edu.end_month || '',
+                end_year: edu.end_year ?? edu.graduation_year ?? null,
+                graduation_year: edu.graduation_year ?? edu.end_year ?? null,
+                score_type: edu.score_type || '',
+                cgpa: edu.cgpa ?? null,
+                percentage: edu.percentage ?? null,
+                active_backlogs: edu.active_backlogs ?? null,
+                total_backlogs: edu.total_backlogs ?? null,
+              }))
+            : [],
           experience: Array.isArray(data.experience)
             ? data.experience
             : (isFresherUser ? [] : [
@@ -234,6 +214,7 @@ export default function CareerProfilePage() {
           }
         };
         setProfile(sanitized);
+        window.dispatchEvent(new CustomEvent('applyzen-profile-updated', { detail: sanitized }));
       } catch (err) {
         console.error('Error fetching career profile:', err);
       } finally {
@@ -276,8 +257,8 @@ export default function CareerProfilePage() {
       case 'education':
         return Boolean(
           profile.education &&
-          profile.education.length >= 2 &&
-          profile.education.every((e) => e.institution?.trim())
+          profile.education.length >= 1 &&
+          profile.education.some((e) => e.institution?.trim())
         );
       case 'skills':
         return Boolean(
@@ -308,14 +289,61 @@ export default function CareerProfilePage() {
     }
   };
 
-  const handleAvatarUpload = (e) => {
-    const file = e.target.files?.[0];
-    if (file) {
+  const compressImageToDataUrl = (file, maxSize = 256, quality = 0.8) =>
+    new Promise((resolve, reject) => {
       const reader = new FileReader();
-      reader.onloadend = () => {
-        setProfile((prev) => ({ ...prev, avatar_url: reader.result }));
+      reader.onerror = () => reject(new Error('Failed to read image'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => resolve(reader.result);
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          let { width, height } = img;
+          const scale = Math.min(1, maxSize / Math.max(width, height));
+          width = Math.max(1, Math.round(width * scale));
+          height = Math.max(1, Math.round(height * scale));
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, width, height);
+          resolve(canvas.toDataURL('image/jpeg', quality));
+        };
+        img.src = reader.result;
       };
       reader.readAsDataURL(file);
+    });
+
+  const handleAvatarUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      // Compress to crisp 256x256 JPEG (~12-25 KB) so profile saves are instant!
+      const compressed = await compressImageToDataUrl(file, 256, 0.8);
+      avatarDirtyRef.current = true;
+      setProfile((prev) => ({ ...prev, avatar_url: compressed }));
+      // Immediately update header avatar & persist ONLY the tiny avatar payload
+      updateUser({ avatar_url: compressed });
+      await profileService.updateProfile({ avatar_url: compressed });
+      avatarDirtyRef.current = false;
+      setNotice('Profile photo updated!');
+      setTimeout(() => setNotice(''), 2500);
+    } catch (err) {
+      console.error('Avatar upload error:', err);
+      setNotice('Could not upload photo. Please try a different image.');
+    }
+  };
+
+  const handleRemoveAvatar = async () => {
+    avatarDirtyRef.current = true;
+    setProfile((prev) => ({ ...prev, avatar_url: '' }));
+    updateUser({ avatar_url: null });
+    try {
+      await profileService.updateProfile({ avatar_url: '' });
+      avatarDirtyRef.current = false;
+      setNotice('Profile photo removed.');
+      setTimeout(() => setNotice(''), 2500);
+    } catch (err) {
+      console.error('Avatar remove error:', err);
     }
   };
 
@@ -357,21 +385,51 @@ export default function CareerProfilePage() {
           )
         : (profile.experience || []);
 
+      const rawGap = profile.gap_year || {};
+      const cleanedGap = {
+        has_gap: Boolean(rawGap.has_gap),
+        gap_years:
+          rawGap.gap_years === '' || rawGap.gap_years === null || rawGap.gap_years === undefined
+            ? null
+            : Number(rawGap.gap_years),
+        reason: rawGap.reason || ''
+      };
+
       const payload = {
         ...profile,
         is_fresher: Boolean(profile.is_fresher),
-        experience: cleanedExperience
+        experience: cleanedExperience,
+        gap_year: cleanedGap
       };
+      // Skip re-sending base64 avatar on every save unless user actually changed it
+      if (!avatarDirtyRef.current) {
+        delete payload.avatar_url;
+      }
 
       const updated = await profileService.updateProfile(payload);
-      setProfile((prev) => ({
-        ...prev,
+      const nextAvatar = avatarDirtyRef.current ? (payload.avatar_url || null) : (profile?.avatar_url || user?.avatar_url || null);
+      avatarDirtyRef.current = false;
+
+      // Keep top-right header avatar & AuthContext synced immediately
+      const computedFullName =
+        updated?.full_name?.trim() ||
+        [updated?.first_name || profile?.first_name, updated?.last_name || profile?.last_name].filter(Boolean).join(' ').trim();
+      const userPatch = {};
+      if (nextAvatar !== undefined) userPatch.avatar_url = nextAvatar;
+      if (computedFullName) userPatch.full_name = computedFullName;
+      if (Object.keys(userPatch).length > 0) updateUser(userPatch);
+
+      const nextProfile = {
+        ...profile,
         ...updated,
+        avatar_url: updated?.avatar_url ?? profile?.avatar_url ?? '',
         is_fresher: updated?.is_fresher !== undefined ? Boolean(updated.is_fresher) : Boolean(payload.is_fresher),
         experience: updated?.experience !== undefined ? updated.experience : cleanedExperience
-      }));
-      setNotice('Profile updated successfully! All verified details are ready for auto-filling.');
-      setTimeout(() => setNotice(''), 3500);
+      };
+      setProfile(nextProfile);
+      window.dispatchEvent(new CustomEvent('applyzen-profile-updated', { detail: nextProfile }));
+      setNotice('Profile updated successfully!');
+      setTimeout(() => setNotice(''), 3000);
     } catch (err) {
       console.error(err);
       setNotice('Failed to update profile. Please verify required fields.');
@@ -380,7 +438,52 @@ export default function CareerProfilePage() {
     }
   };
 
-  const completedCount = TABS.filter((t) => getTabStatus(t.id)).length;
+  const completionStats = calculateProfileCompletion(profile);
+  const displayName =
+    profile?.full_name?.trim() ||
+    [profile?.first_name, profile?.last_name].filter(Boolean).join(' ').trim() ||
+    user?.full_name ||
+    'Candidate';
+  const displayEmail = user?.email || '';
+  const latestCollege = (() => {
+    if (!Array.isArray(profile?.education) || profile.education.length === 0) return 'Not added yet';
+    const ug = profile.education.find((e) => ['Undergraduate', 'Postgraduate', 'B.Tech', 'MCA'].includes(e.degree) && e.institution?.trim());
+    const anyEdu = profile.education.find((e) => e.institution?.trim());
+    return (ug || anyEdu)?.institution || 'Not added yet';
+  })();
+  const formattedDob = (() => {
+    if (!profile?.dob) return 'Not added yet';
+    try {
+      const d = new Date(profile.dob);
+      if (isNaN(d.getTime())) return profile.dob;
+      return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'long', year: 'numeric' });
+    } catch {
+      return profile.dob;
+    }
+  })();
+  const formattedPhone = profile?.phone
+    ? `${profile.phone_country_code || '+91'} ${profile.phone}`
+    : 'Not added yet';
+  const formattedCurrentAddress = [
+    profile?.street_address,
+    profile?.city,
+    profile?.state,
+    profile?.postal_code,
+    profile?.country,
+  ].filter(Boolean).join(', ') || 'Not added yet';
+  const normalizeExternalUrl = (raw) => {
+    const trimmed = (raw || '').trim();
+    if (!trimmed || trimmed.toLowerCase().includes('applicant')) return '';
+    return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  };
+  const quickLinks = [
+    { id: 'linkedin', label: 'LinkedIn', url: normalizeExternalUrl(profile?.linkedin_url) },
+    { id: 'github', label: 'GitHub', url: normalizeExternalUrl(profile?.github_url) },
+    { id: 'portfolio', label: 'Portfolio', url: normalizeExternalUrl(profile?.portfolio_url) },
+    { id: 'leetcode', label: 'LeetCode', url: normalizeExternalUrl(profile?.leetcode_url) },
+  ];
+  const addedLinksCount = quickLinks.filter((l) => Boolean(l.url)).length;
+  const activeTabMeta = TABS.find((t) => t.id === activeTab) || TABS[0];
 
   if (loading) {
     return (
@@ -392,80 +495,381 @@ export default function CareerProfilePage() {
   }
 
   return (
-    <div className="max-w-5xl mx-auto space-y-5 pb-16">
-      {/* Top Header Card */}
-      <div className="bg-white rounded-2xl border border-gray-100 shadow-2xs p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-3">
-            <h1 className="text-xl font-bold text-gray-900 tracking-tight">Career Profile</h1>
-            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
-              {completedCount} of {TABS.length} completed
-            </span>
+    <div className="max-w-7xl mx-auto pb-16">
+      <div className="bg-white dark:bg-[#111827] rounded-2xl border border-gray-200/90 dark:border-gray-800 shadow-xs overflow-hidden flex flex-col lg:flex-row min-h-[75vh]">
+        {/* LEFT SIDEBAR: Avatar + Identity + Verification Pill + Vertical Section Nav */}
+        <aside className="lg:w-64 xl:w-72 shrink-0 border-b lg:border-b-0 lg:border-r border-gray-200/90 dark:border-gray-800 bg-white dark:bg-[#111827] flex flex-col">
+          <div className="p-5 sm:p-6 flex flex-col items-center text-center border-b border-gray-100 dark:border-gray-800">
+            <div className="relative group">
+              <div className="w-20 h-20 rounded-full bg-emerald-50 border-2 border-gray-200 dark:border-gray-700 overflow-hidden flex items-center justify-center text-[#05603a] font-bold text-2xl shadow-xs">
+                {profile?.avatar_url ? (
+                  <img src={profile.avatar_url} alt={displayName} className="w-full h-full object-cover" />
+                ) : (
+                  <span>{displayName.charAt(0).toUpperCase()}</span>
+                )}
+              </div>
+              <label
+                className="absolute bottom-0 right-0 w-7 h-7 rounded-full bg-[#05603a] hover:bg-[#034a27] text-white flex items-center justify-center shadow-sm cursor-pointer border-2 border-white transition-colors"
+                title="Change profile photo"
+              >
+                <Camera className="w-3.5 h-3.5" />
+                <input type="file" accept="image/*" onChange={handleAvatarUpload} className="hidden" />
+              </label>
+            </div>
+
+            <h2 className="text-base font-bold text-gray-900 dark:text-gray-100 mt-3 truncate max-w-full">
+              {displayName}
+            </h2>
+            <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5 truncate max-w-full">
+              {profile?.roll_number ? `ID: ${profile.roll_number}` : displayEmail || 'ApplyZen Candidate'}
+            </p>
+
+            {/* Quick Profile Links under Avatar */}
+            <div className="w-full mt-4 space-y-2">
+              <div className="flex items-center justify-center gap-2">
+                {quickLinks.map((item) => {
+                  const iconEl =
+                    item.id === 'linkedin' ? (
+                      <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M19 3A2 2 0 0 1 21 5v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14m-.5 15.5v-5.3a3.26 3.26 0 0 0-3.26-3.26c-.85 0-1.84.52-2.28 1.3v-1.11h-2.79v8.37h2.79v-4.93c0-.77.62-1.4 1.39-1.4a1.4 1.4 0 0 1 1.4 1.4v4.93h2.75M6.88 8.56a1.68 1.68 0 0 0 1.68-1.68c0-.93-.75-1.69-1.68-1.69a1.69 1.69 0 0 0-1.69 1.69c0 .93.76 1.68 1.69 1.68m1.39 9.94v-8.37H5.5v8.37h2.77z" />
+                      </svg>
+                    ) : item.id === 'github' ? (
+                      <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M12 2A10 10 0 0 0 2 12c0 4.42 2.87 8.17 6.84 9.5.5.08.66-.23.66-.5v-1.69c-2.77.6-3.36-1.34-3.36-1.34-.46-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.6.07-.6 1 .07 1.53 1.03 1.53 1.03.87 1.52 2.34 1.07 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.55-1.11-4.55-4.92 0-1.11.38-2 1.03-2.71-.1-.25-.45-1.29.1-2.64 0 0 .84-.27 2.75 1.02.79-.22 1.65-.33 2.5-.33.85 0 1.71.11 2.5.33 1.91-1.29 2.75-1.02 2.75-1.02.55 1.35.2 2.39.1 2.64.65.71 1.03 1.6 1.03 2.71 0 3.82-2.34 4.66-4.57 4.91.36.31.69.92.69 1.85V21c0 .27.16.59.67.5C19.14 20.16 22 16.42 22 12A10 10 0 0 0 12 2z" />
+                      </svg>
+                    ) : item.id === 'portfolio' ? (
+                      <Globe className="w-3.5 h-3.5" />
+                    ) : (
+                      <Code className="w-3.5 h-3.5" />
+                    );
+
+                  if (item.url) {
+                    return (
+                      <a
+                        key={item.id}
+                        href={item.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={`Open ${item.label}`}
+                        className="w-8 h-8 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200/80 dark:border-emerald-800/70 text-[#05603a] dark:text-emerald-300 hover:bg-[#05603a] hover:text-white hover:border-[#05603a] flex items-center justify-center transition-colors shadow-2xs"
+                      >
+                        {iconEl}
+                      </a>
+                    );
+                  }
+
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('portfolios');
+                        setIsEditingBasic(false);
+                      }}
+                      title={`Add ${item.label} link`}
+                      className="w-8 h-8 rounded-lg bg-gray-50 dark:bg-gray-800/70 border border-dashed border-gray-300 dark:border-gray-600 text-gray-400 hover:text-[#05603a] hover:border-[#05603a] hover:bg-emerald-50/60 flex items-center justify-center transition-colors cursor-pointer"
+                    >
+                      {iconEl}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('portfolios');
+                  setIsEditingBasic(false);
+                }}
+                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50/70 dark:bg-gray-800/50 hover:bg-emerald-50 hover:border-emerald-200 text-gray-700 dark:text-gray-300 hover:text-[#05603a] text-[11px] font-semibold transition-colors cursor-pointer"
+              >
+                {addedLinksCount < quickLinks.length ? (
+                  <>
+                    <Plus className="w-3 h-3" />
+                    <span>{addedLinksCount === 0 ? 'Add profile links' : 'Add more links'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Link2 className="w-3 h-3" />
+                    <span>Manage links</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
-          <p className="text-xs text-gray-500 mt-1">
-            Fill your details once. applyZen uses this verified data to autofill job applications with zero errors.
-          </p>
-        </div>
 
-        <button
-          type="button"
-          onClick={handleSave}
-          disabled={saving}
-          className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#05603a] hover:bg-[#034a27] text-white text-xs font-bold shadow-xs transition-colors cursor-pointer disabled:opacity-50"
-        >
-          <Save className="w-4 h-4" />
-          <span>{saving ? 'Saving...' : 'Save Profile'}</span>
-        </button>
-      </div>
+          {/* Vertical Navigation (horizontal scrollable on mobile) */}
+          <nav className="p-2.5 sm:p-3 flex lg:flex-col gap-1 overflow-x-auto lg:overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {TABS.map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.id;
+              const isComplete = getTabStatus(tab.id);
 
-      {notice && (
-        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-center justify-between gap-3 shadow-2xs">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>{notice}</span>
-          </div>
-          <button onClick={() => setNotice('')} className="text-emerald-700 hover:text-emerald-900 font-bold text-sm cursor-pointer">✕</button>
-        </div>
-      )}
-
-      {/* Tabs Bar with Clean Tick Marks (Only on Tabs) */}
-      <div className="bg-white rounded-xl border border-gray-100 shadow-2xs p-1.5 flex items-center gap-1.5 overflow-x-auto scrollbar-none">
-        {TABS.map((tab) => {
-          const Icon = tab.icon;
-          const isActive = activeTab === tab.id;
-          const isComplete = getTabStatus(tab.id);
-
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${isActive
-                  ? 'bg-[#05603a] text-white shadow-2xs'
-                  : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
-                }`}
-            >
-              <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-white' : 'text-gray-500'}`} />
-              <span>{tab.label}</span>
-              {isComplete && (
-                <span
-                  className={`inline-flex items-center justify-center w-3.5 h-3.5 rounded-full text-[9px] font-black ${isActive ? 'bg-white text-[#05603a]' : 'bg-[#05603a] text-white'
-                    }`}
-                  title="Completed"
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveTab(tab.id);
+                    if (tab.id !== 'personal') setIsEditingBasic(false);
+                  }}
+                  className={`flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-lg text-xs sm:text-[13px] font-medium transition-all whitespace-nowrap cursor-pointer text-left shrink-0 lg:w-full ${
+                    isActive
+                      ? 'bg-emerald-50 dark:bg-emerald-950/70 text-[#05603a] dark:text-emerald-300 font-bold'
+                      : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800/60 hover:text-gray-900'
+                  }`}
                 >
-                  ✓
-                </span>
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-[#05603a] dark:text-emerald-400' : 'text-gray-400'}`} />
+                    <span className="truncate">{tab.label}</span>
+                  </span>
+                  {isComplete && (
+                    <span
+                      className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-emerald-100 dark:bg-emerald-900 text-[#05603a] dark:text-emerald-300 shrink-0"
+                      title="Section completed"
+                    >
+                      <Check className="w-2.5 h-2.5 stroke-[3]" />
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        </aside>
+
+        {/* RIGHT MAIN CONTENT PANEL */}
+        <div className="flex-1 min-w-0 p-5 sm:p-8 lg:p-10 space-y-6">
+          {/* Section Title + Save Button */}
+          <div className="flex items-center justify-between gap-4 flex-wrap">
+            <h1 className="text-xl sm:text-2xl font-bold text-gray-900 dark:text-gray-100 tracking-tight">
+              {activeTabMeta.label}
+            </h1>
+
+            <div className="flex items-center gap-2">
+              {activeTab === 'personal' && (
+                <button
+                  type="button"
+                  onClick={() => setIsEditingBasic((v) => !v)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 hover:bg-gray-50 text-gray-700 dark:text-gray-200 text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  <span>{isEditingBasic ? 'View Summary' : 'Edit Details'}</span>
+                </button>
               )}
-            </button>
-          );
-        })}
-      </div>
+              <button
+                type="button"
+                onClick={handleSave}
+                disabled={saving}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-[#05603a] hover:bg-[#034a27] text-white text-xs font-bold shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{saving ? 'Saving...' : 'Save Profile'}</span>
+              </button>
+            </div>
+          </div>
 
-      {/* Main Tab Content */}
-      <form onSubmit={handleSave} className="space-y-5">
+          {notice && (
+            <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>{notice}</span>
+              </div>
+              <button onClick={() => setNotice('')} className="text-emerald-700 hover:text-emerald-900 font-bold text-sm cursor-pointer">✕</button>
+            </div>
+          )}
 
-        {/* 1. PERSONAL & CONTACT */}
-        {activeTab === 'personal' && (
+          {/* Profile Completion Card (exact Superset-style bar card) */}
+          <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900/50 p-5 space-y-2.5 shadow-2xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-bold text-gray-900 dark:text-gray-100">Profile completion</span>
+              <span className="text-base font-extrabold text-gray-900 dark:text-gray-100 tabular-nums">
+                {completionStats.percentage}%
+              </span>
+            </div>
+            <div className="w-full h-2 bg-gray-100 dark:bg-gray-800 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-[#05603a] rounded-full transition-all duration-500"
+                style={{ width: `${completionStats.percentage}%` }}
+              />
+            </div>
+            <p className="text-xs text-gray-500 dark:text-gray-400">
+              {completionStats.percentage === 100
+                ? 'Your profile is complete.'
+                : `Complete ${completionStats.missingItems.map((m) => m.label).slice(0, 2).join(', ')} to reach 100%.`}
+            </p>
+          </div>
+
+          {/* Main Tab Content */}
+          <form onSubmit={handleSave} className="space-y-6">
+
+            {/* 1. BASIC DETAILS (Clean Summary View matching screenshot + full Edit toggle) */}
+            {activeTab === 'personal' && !isEditingBasic && (
+              <div className="space-y-8">
+                {/* About Section */}
+                <section className="space-y-4">
+                  <div className="flex items-center justify-between border-b border-gray-200 dark:border-gray-800 pb-2.5">
+                    <h2 className="text-base font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2">
+                      <span>About</span>
+                      <ShieldCheck className="w-4 h-4 text-[#05603a]" />
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingBasic(true)}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#05603a] hover:underline cursor-pointer"
+                    >
+                      <Pencil className="w-3 h-3" />
+                      <span>Edit</span>
+                    </button>
+                  </div>
+
+                  <div className="space-y-3.5 text-sm">
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-1 sm:gap-4 items-center">
+                      <span className="sm:col-span-4 text-gray-500 dark:text-gray-400 font-medium">Full Name :</span>
+                      <div className="sm:col-span-8 flex items-center gap-2 flex-wrap">
+                        <span className="font-semibold text-gray-900 dark:text-gray-100">{displayName}</span>
+                        {profile?.first_name && (
+                          <span className="inline-flex items-center gap-1 text-xs font-medium text-[#05603a]">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>Verified Ground Truth</span>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-1 sm:gap-4 items-center">
+                      <span className="sm:col-span-4 text-gray-500 dark:text-gray-400 font-medium">Date of Birth :</span>
+                      <span className="sm:col-span-8 font-semibold text-gray-900 dark:text-gray-100">{formattedDob}</span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-1 sm:gap-4 items-center">
+                      <span className="sm:col-span-4 text-gray-500 dark:text-gray-400 font-medium">Gender :</span>
+                      <span className="sm:col-span-8 font-semibold text-gray-900 dark:text-gray-100">{profile?.gender || 'Not specified'}</span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-1 sm:gap-4 items-center">
+                      <span className="sm:col-span-4 text-gray-500 dark:text-gray-400 font-medium">Current/Latest College :</span>
+                      <div className="sm:col-span-8 flex items-center gap-2 flex-wrap">
+                        <span className="font-semibold text-gray-900 dark:text-gray-100">{latestCollege}</span>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('education')}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-[#05603a] hover:underline cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" />
+                          <span>Update college</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-1 sm:gap-4 items-center">
+                      <span className="sm:col-span-4 text-gray-500 dark:text-gray-400 font-medium">Nationality :</span>
+                      <span className="sm:col-span-8 font-semibold text-gray-900 dark:text-gray-100">{profile?.nationality || 'Indian'}</span>
+                    </div>
+                  </div>
+                </section>
+
+                {/* LinkedIn Section */}
+                <section className="space-y-3">
+                  <div className="flex items-center justify-between border-b border-gray-200 dark:border-gray-800 pb-3 gap-3 flex-wrap">
+                    <h2 className="text-base font-bold text-gray-900 dark:text-gray-100">LinkedIn</h2>
+                    {profile?.linkedin_url && !profile.linkedin_url.includes('applicant') ? (
+                      <div className="flex items-center gap-2">
+                        <a
+                          href={profile.linkedin_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#05603a] hover:bg-[#034a27] text-white text-xs font-bold transition-colors"
+                        >
+                          <span>View LinkedIn</span>
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('portfolios')}
+                          className="px-3 py-2 rounded-lg border border-gray-200 text-xs font-semibold text-gray-700 hover:bg-gray-50 cursor-pointer"
+                        >
+                          Edit
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('portfolios')}
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#05603a] hover:bg-[#034a27] text-white text-xs font-bold transition-colors cursor-pointer"
+                      >
+                        <Globe className="w-3.5 h-3.5" />
+                        <span>Connect LinkedIn</span>
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400">
+                    {profile?.linkedin_url && !profile.linkedin_url.includes('applicant')
+                      ? profile.linkedin_url
+                      : 'Add your LinkedIn profile URL so ApplyZen can auto-fill it accurately in job applications.'}
+                  </p>
+                </section>
+
+                {/* Contact Details Section */}
+                <section className="space-y-4">
+                  <div className="border-b border-gray-200 dark:border-gray-800 pb-2.5">
+                    <h2 className="text-base font-bold text-gray-900 dark:text-gray-100">Contact Details</h2>
+                  </div>
+
+                  <div className="space-y-4 text-sm">
+                    <div>
+                      <span className="text-xs text-gray-500 dark:text-gray-400 font-medium block">Phone Number</span>
+                      <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+                        <span className="font-semibold text-gray-900 dark:text-gray-100">{formattedPhone}</span>
+                        {profile?.phone && <CheckCircle2 className="w-4 h-4 text-emerald-600" />}
+                        <button
+                          type="button"
+                          onClick={() => setIsEditingBasic(true)}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-[#05603a] hover:underline cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" />
+                          <span>Edit</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <span className="text-xs text-gray-500 dark:text-gray-400 font-medium block">Primary Email Address</span>
+                      <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+                        <span className="font-semibold text-gray-900 dark:text-gray-100">{displayEmail || 'Not available'}</span>
+                        {displayEmail && <CheckCircle2 className="w-4 h-4 text-emerald-600" />}
+                      </div>
+                    </div>
+
+                    {profile?.alt_phone && (
+                      <div>
+                        <span className="text-xs text-gray-500 dark:text-gray-400 font-medium block">Alternate Phone Number</span>
+                        <span className="font-semibold text-gray-900 dark:text-gray-100 mt-0.5 block">
+                          {profile.alt_phone_country_code || '+91'} {profile.alt_phone}
+                        </span>
+                      </div>
+                    )}
+
+                    <div>
+                      <span className="text-xs text-gray-500 dark:text-gray-400 font-medium block">Current Address</span>
+                      <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+                        <span className="font-semibold text-gray-900 dark:text-gray-100">{formattedCurrentAddress}</span>
+                        <button
+                          type="button"
+                          onClick={() => setIsEditingBasic(true)}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-[#05603a] hover:underline cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" />
+                          <span>Edit</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+              </div>
+            )}
+
+            {/* 1b. BASIC DETAILS (FULL EDITABLE FORM) */}
+            {activeTab === 'personal' && isEditingBasic && (
           <div className="space-y-5">
             <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-2xs space-y-5">
               {/* Header without internal tick mark badge */}
@@ -500,7 +904,7 @@ export default function CareerProfilePage() {
                     {profile?.avatar_url && (
                       <button
                         type="button"
-                        onClick={() => setProfile({ ...profile, avatar_url: '' })}
+                        onClick={handleRemoveAvatar}
                         className="px-3 py-1.5 rounded-lg border border-gray-200 text-xs font-semibold text-gray-600 hover:text-red-600 hover:border-red-200 transition-colors cursor-pointer"
                       >
                         Remove
@@ -553,10 +957,11 @@ export default function CareerProfilePage() {
                     <select
                       value={profile?.phone_country_code || '+91'}
                       onChange={(e) => setProfile({ ...profile, phone_country_code: e.target.value })}
-                      className="text-xs bg-transparent border-r border-gray-200 px-2.5 py-2 text-gray-800 font-semibold focus:outline-none shrink-0"
+                      title={COUNTRY_CODES.find((item) => item.code === (profile?.phone_country_code || '+91'))?.label || 'Country code'}
+                      className="w-[70px] shrink-0 text-xs bg-transparent border-r border-gray-200 px-2 py-2.5 text-gray-800 font-semibold focus:outline-none cursor-pointer"
                     >
                       {COUNTRY_CODES.map((item) => (
-                        <option key={item.code} value={item.code}>{item.label}</option>
+                        <option key={item.code} value={item.code} title={item.label}>{item.code}</option>
                       ))}
                     </select>
                     <input
@@ -565,7 +970,7 @@ export default function CareerProfilePage() {
                       placeholder="9876543210"
                       value={profile?.phone || ''}
                       onChange={(e) => setProfile({ ...profile, phone: e.target.value })}
-                      className="w-full text-xs bg-transparent p-2 focus:outline-none font-medium"
+                      className="flex-1 min-w-0 text-xs bg-transparent px-3 py-2.5 focus:outline-none font-medium"
                     />
                   </div>
                 </div>
@@ -577,10 +982,11 @@ export default function CareerProfilePage() {
                     <select
                       value={profile?.alt_phone_country_code || '+91'}
                       onChange={(e) => setProfile({ ...profile, alt_phone_country_code: e.target.value })}
-                      className="text-xs bg-transparent border-r border-gray-200 px-2.5 py-2 text-gray-800 font-semibold focus:outline-none shrink-0"
+                      title={COUNTRY_CODES.find((item) => item.code === (profile?.alt_phone_country_code || '+91'))?.label || 'Country code'}
+                      className="w-[70px] shrink-0 text-xs bg-transparent border-r border-gray-200 px-2 py-2.5 text-gray-800 font-semibold focus:outline-none cursor-pointer"
                     >
                       {COUNTRY_CODES.map((item) => (
-                        <option key={item.code} value={item.code}>{item.label}</option>
+                        <option key={item.code} value={item.code} title={item.label}>{item.code}</option>
                       ))}
                     </select>
                     <input
@@ -588,7 +994,7 @@ export default function CareerProfilePage() {
                       placeholder="9123456780"
                       value={profile?.alt_phone || ''}
                       onChange={(e) => setProfile({ ...profile, alt_phone: e.target.value })}
-                      className="w-full text-xs bg-transparent p-2 focus:outline-none font-medium"
+                      className="flex-1 min-w-0 text-xs bg-transparent px-3 py-2.5 focus:outline-none font-medium"
                     />
                   </div>
                 </div>
@@ -1214,1025 +1620,9 @@ export default function CareerProfilePage() {
           </div>
         )}
 
-        {/* 5. EDUCATION & GAPS (Conditional Algorithm for UG/PG vs 10th/12th) */}
+        {/* 5. EDUCATION & GAPS (Single-selected qualification, clean empty defaults) */}
         {activeTab === 'education' && (
-          <div className="space-y-5">
-            <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-2xs space-y-4">
-              <div className="border-b border-gray-100 pb-3">
-                <div className="flex items-center gap-2.5">
-                  <GraduationCap className="w-4 h-4 text-[#05603a]" />
-                  <h2 className="text-sm font-bold text-gray-900">Education & Academic Qualifications</h2>
-                </div>
-              </div>
-
-              {/* Quick Add Qualification Buttons & Level Selection */}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-3">
-                <span className="text-xs text-gray-500 font-medium">Add Academic Qualifications:</span>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const currentEdu = profile?.education || [];
-                      setProfile({
-                        ...profile,
-                        education: [
-                          ...currentEdu,
-                          {
-                            degree: '10th',
-                            institution: '',
-                            board_or_university: 'CBSE',
-                            major: '',
-                            start_year: null,
-                            end_year: null,
-                            graduation_year: null,
-                            score_type: 'percentage',
-                            percentage: null,
-                            cgpa: null,
-                            active_backlogs: 0,
-                            total_backlogs: 0
-                          }
-                        ]
-                      });
-                    }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-[#05603a] text-xs font-semibold transition-colors cursor-pointer border border-emerald-200/60"
-                  >
-                    <Plus className="w-3 h-3" />
-                    <span>10th (Secondary)</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const currentEdu = profile?.education || [];
-                      setProfile({
-                        ...profile,
-                        education: [
-                          ...currentEdu,
-                          {
-                            degree: '12th',
-                            institution: '',
-                            board_or_university: 'CBSE',
-                            major: 'Science (PCM)',
-                            start_year: null,
-                            end_year: null,
-                            graduation_year: null,
-                            score_type: 'percentage',
-                            percentage: null,
-                            cgpa: null,
-                            active_backlogs: 0,
-                            total_backlogs: 0
-                          }
-                        ]
-                      });
-                    }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold transition-colors cursor-pointer border border-blue-200/60"
-                  >
-                    <Plus className="w-3 h-3" />
-                    <span>12th (Higher Sec)</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const currentEdu = profile?.education || [];
-                      setProfile({
-                        ...profile,
-                        education: [
-                          ...currentEdu,
-                          {
-                            degree: 'Diploma',
-                            institution: '',
-                            board_or_university: '',
-                            major: '',
-                            start_year: null,
-                            end_year: null,
-                            graduation_year: null,
-                            score_type: 'percentage',
-                            percentage: null,
-                            cgpa: null,
-                            active_backlogs: 0,
-                            total_backlogs: 0
-                          }
-                        ]
-                      });
-                    }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-700 text-xs font-semibold transition-colors cursor-pointer border border-purple-200/60"
-                  >
-                    <Plus className="w-3 h-3" />
-                    <span>Diploma</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const currentEdu = profile?.education || [];
-                      setProfile({
-                        ...profile,
-                        education: [
-                          ...currentEdu,
-                          {
-                            degree: 'Undergraduate',
-                            institution: '',
-                            board_or_university: '',
-                            major: '',
-                            start_month: 'August',
-                            start_year: null,
-                            end_month: 'May',
-                            end_year: null,
-                            graduation_year: null,
-                            score_type: 'cgpa',
-                            cgpa: null,
-                            percentage: null,
-                            active_backlogs: 0,
-                            total_backlogs: 0
-                          }
-                        ]
-                      });
-                    }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors cursor-pointer shadow-2xs"
-                  >
-                    <Plus className="w-3 h-3" />
-                    <span>Undergraduate (UG)</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const currentEdu = profile?.education || [];
-                      setProfile({
-                        ...profile,
-                        education: [
-                          ...currentEdu,
-                          {
-                            degree: 'Postgraduate',
-                            institution: '',
-                            board_or_university: '',
-                            major: '',
-                            start_month: 'August',
-                            start_year: null,
-                            end_month: 'May',
-                            end_year: null,
-                            graduation_year: null,
-                            score_type: 'cgpa',
-                            cgpa: null,
-                            percentage: null,
-                            active_backlogs: 0,
-                            total_backlogs: 0
-                          }
-                        ]
-                      });
-                    }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold transition-colors cursor-pointer border border-amber-200/60"
-                  >
-                    <Plus className="w-3 h-3" />
-                    <span>Postgraduate (PG)</span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="space-y-4">
-                {(profile?.education || []).map((edu, idx) => {
-                  const deg = edu.degree || 'Undergraduate';
-                  const is10th = deg === '10th';
-                  const is12th = deg === '12th';
-                  const isDiploma = deg === 'Diploma';
-                  const isUG = deg === 'Undergraduate';
-                  const isPG = deg === 'Postgraduate';
-
-                  const defaultTitle = is10th
-                    ? '10th (Secondary School)'
-                    : is12th
-                    ? '12th (Higher Secondary)'
-                    : isDiploma
-                    ? 'Diploma / Polytechnic'
-                    : isUG
-                    ? 'Undergraduate (UG)'
-                    : 'Postgraduate (PG)';
-
-                  return (
-                    <div key={idx} className="p-4 sm:p-5 rounded-xl bg-gray-50/80 border border-gray-200/80 space-y-4">
-                      <div className="flex items-center justify-between border-b border-gray-200/60 pb-2.5">
-                        <span className="text-xs font-bold text-gray-800">
-                          #{idx + 1} • {defaultTitle}{edu.institution?.trim() ? ` — ${edu.institution.trim()}` : ''}
-                        </span>
-                        {profile.education.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const updated = profile.education.filter((_, i) => i !== idx);
-                              setProfile({ ...profile, education: updated });
-                            }}
-                            className="text-xs text-red-600 hover:text-red-800 font-semibold cursor-pointer"
-                          >
-                            Remove
-                          </button>
-                        )}
-                      </div>
-
-                      {/* 1. Education Level Selection (Top Row) */}
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                        <div>
-                          <label className="block text-[11px] font-bold text-gray-700 mb-1">Education Level *</label>
-                          <select
-                            value={edu.degree || 'Undergraduate'}
-                            onChange={(e) => {
-                              const updated = [...profile.education];
-                              const newDeg = e.target.value;
-                              const oldDeg = updated[idx].degree;
-                              updated[idx].degree = newDeg;
-
-                              if (newDeg === '10th') {
-                                updated[idx].score_type = 'percentage';
-                                updated[idx].major = ''; // Clear stream for 10th
-                                updated[idx].active_backlogs = 0;
-                                updated[idx].total_backlogs = 0;
-                                updated[idx].start_year = null;
-                                updated[idx].start_month = '';
-                                updated[idx].end_month = '';
-                                const curInst = (updated[idx].institution || '').toLowerCase();
-                                if (oldDeg !== '10th' && (curInst.includes('univ') || curInst.includes('college') || curInst.includes('institute') || curInst.includes('polytechnic') || curInst.includes('technology') || curInst.includes('galgotias'))) {
-                                  updated[idx].institution = '';
-                                }
-                                if (updated[idx].end_year && updated[idx].end_year > 2024) {
-                                  updated[idx].end_year = null;
-                                  updated[idx].graduation_year = null;
-                                }
-                              } else if (newDeg === '12th') {
-                                updated[idx].score_type = 'percentage';
-                                updated[idx].active_backlogs = 0;
-                                updated[idx].total_backlogs = 0;
-                                updated[idx].start_year = null;
-                                updated[idx].start_month = '';
-                                updated[idx].end_month = '';
-                                if (!updated[idx].major || updated[idx].major.includes('Engineering') || updated[idx].major.includes('Computer Science')) {
-                                  updated[idx].major = 'Science (PCM)';
-                                }
-                                const curInst = (updated[idx].institution || '').toLowerCase();
-                                if (oldDeg !== '12th' && (curInst.includes('univ') || curInst.includes('institute') || curInst.includes('polytechnic') || curInst.includes('technology') || curInst.includes('galgotias'))) {
-                                  updated[idx].institution = '';
-                                }
-                                if (updated[idx].end_year && updated[idx].end_year > 2024) {
-                                  updated[idx].end_year = null;
-                                  updated[idx].graduation_year = null;
-                                }
-                              } else if (newDeg === 'Diploma') {
-                                updated[idx].score_type = updated[idx].score_type || 'percentage';
-                                if (oldDeg === '10th' || oldDeg === '12th') {
-                                  updated[idx].institution = '';
-                                  updated[idx].major = '';
-                                }
-                              } else {
-                                updated[idx].score_type = updated[idx].score_type || 'cgpa';
-                                if (oldDeg === '10th' || oldDeg === '12th') {
-                                  updated[idx].institution = '';
-                                  updated[idx].major = '';
-                                  updated[idx].board_or_university = '';
-                                }
-                              }
-                              setProfile({ ...profile, education: updated });
-                            }}
-                            className="w-full text-xs bg-white p-2.5 rounded-lg border border-gray-200 font-semibold text-gray-900 focus:outline-none focus:border-[#05603a]"
-                          >
-                            <option value="10th">10th (Secondary School)</option>
-                            <option value="12th">12th (Higher Secondary / Intermediate)</option>
-                            <option value="Diploma">Diploma / Polytechnic</option>
-                            <option value="Undergraduate">Undergraduate (B.Tech / B.E. / BCA / B.Sc / B.Com)</option>
-                            <option value="Postgraduate">Postgraduate (M.Tech / MCA / MBA / M.Sc)</option>
-                          </select>
-                        </div>
-                      </div>
-
-                      {/* ============================================================== */}
-                      {/* LEVEL 1: 10th (Secondary School) */}
-                      {/* ============================================================== */}
-                      {is10th && (
-                        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-1">
-                          <div className="sm:col-span-2">
-                            <label className="block text-[11px] font-bold text-gray-700 mb-1">School Name *</label>
-                            <input
-                              type="text"
-                              required
-                              placeholder="Enter 10th School Name (e.g. St. Xavier's / DPS / Kendriya Vidyalaya / High School)"
-                              value={edu.institution || ''}
-                              onChange={(e) => {
-                                const updated = [...profile.education];
-                                updated[idx].institution = e.target.value;
-                                setProfile({ ...profile, education: updated });
-                              }}
-                              className="w-full text-xs bg-white p-2.5 rounded-lg border border-gray-200 focus:outline-none focus:border-[#05603a]"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-bold text-gray-700 mb-1">Board of Education *</label>
-                            <input
-                              type="text"
-                              required
-                              placeholder="e.g. CBSE / ICSE / State Board / UP Board"
-                              value={edu.board_or_university || ''}
-                              onChange={(e) => {
-                                const updated = [...profile.education];
-                                updated[idx].board_or_university = e.target.value;
-                                setProfile({ ...profile, education: updated });
-                              }}
-                              className="w-full text-xs bg-white p-2.5 rounded-lg border border-gray-200 focus:outline-none focus:border-[#05603a]"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-semibold text-gray-700 mb-1">Passing Year *</label>
-                            <input
-                              type="number"
-                              required
-                              placeholder="e.g. 2019"
-                              value={edu.end_year || edu.graduation_year || ''}
-                              onChange={(e) => {
-                                const val = parseInt(e.target.value) || null;
-                                const updated = [...profile.education];
-                                updated[idx].end_year = val;
-                                updated[idx].graduation_year = val;
-                                setProfile({ ...profile, education: updated });
-                              }}
-                              className="w-full text-xs bg-white p-2.5 rounded-lg border border-gray-200 font-bold"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-semibold text-gray-700 mb-1">Grading System</label>
-                            <select
-                              value={edu.score_type || 'percentage'}
-                              onChange={(e) => {
-                                const updated = [...profile.education];
-                                updated[idx].score_type = e.target.value;
-                                setProfile({ ...profile, education: updated });
-                              }}
-                              className="w-full text-xs bg-white p-2.5 rounded-lg border border-gray-200"
-                            >
-                              <option value="percentage">Percentage (%)</option>
-                              <option value="cgpa">CGPA (out of 10)</option>
-                            </select>
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-bold text-gray-800 mb-1">
-                              {edu.score_type === 'cgpa' ? 'Score (CGPA) *' : 'Score Percentage (%) *'}
-                            </label>
-                            <input
-                              type="number"
-                              step="0.01"
-                              max={edu.score_type === 'cgpa' ? '10' : '100'}
-                              min="0"
-                              required
-                              placeholder={edu.score_type === 'cgpa' ? 'e.g. 9.2' : 'e.g. 88.5'}
-                              value={edu.score_type === 'cgpa' ? (edu.cgpa ?? '') : (edu.percentage ?? '')}
-                              onChange={(e) => {
-                                const updated = [...profile.education];
-                                const score = parseFloat(e.target.value) || 0;
-                                if (edu.score_type === 'cgpa') {
-                                  updated[idx].cgpa = score;
-                                  updated[idx].percentage = null;
-                                } else {
-                                  updated[idx].percentage = score;
-                                  updated[idx].cgpa = null;
-                                }
-                                setProfile({ ...profile, education: updated });
-                              }}
-                              className="w-full text-xs bg-white p-2.5 rounded-lg border border-gray-200 font-bold text-emerald-800"
-                            />
-                          </div>
-                        </div>
-                      )}
-
-                      {/* ============================================================== */}
-                      {/* LEVEL 2: 12th (Higher Secondary / Intermediate) */}
-                      {/* ============================================================== */}
-                      {is12th && (
-                        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-1">
-                          <div className="sm:col-span-2">
-                            <label className="block text-[11px] font-bold text-gray-700 mb-1">School / Junior College Name *</label>
-                            <input
-                              type="text"
-                              required
-                              placeholder="Enter 12th School / College Name"
-                              value={edu.institution || ''}
-                              onChange={(e) => {
-                                const updated = [...profile.education];
-                                updated[idx].institution = e.target.value;
-                                setProfile({ ...profile, education: updated });
-                              }}
-                              className="w-full text-xs bg-white p-2.5 rounded-lg border border-gray-200 focus:outline-none focus:border-[#05603a]"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-bold text-gray-700 mb-1">Board *</label>
-                            <input
-                              type="text"
-                              required
-                              placeholder="e.g. CBSE / ISC / State Board"
-                              value={edu.board_or_university || ''}
-                              onChange={(e) => {
-                                const updated = [...profile.education];
-                                updated[idx].board_or_university = e.target.value;
-                                setProfile({ ...profile, education: updated });
-                              }}
-                              className="w-full text-xs bg-white p-2.5 rounded-lg border border-gray-200 focus:outline-none focus:border-[#05603a]"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-bold text-gray-700 mb-1">Stream *</label>
-                            <input
-                              type="text"
-                              required
-                              placeholder="e.g. Science (PCM) / Commerce / Arts"
-                              value={edu.major || ''}
-                              onChange={(e) => {
-                                const updated = [...profile.education];
-                                updated[idx].major = e.target.value;
-                                setProfile({ ...profile, education: updated });
-                              }}
-                              className="w-full text-xs bg-white p-2.5 rounded-lg border border-gray-200"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-semibold text-gray-700 mb-1">Passing Year *</label>
-                            <input
-                              type="number"
-                              required
-                              placeholder="e.g. 2021"
-                              value={edu.end_year || edu.graduation_year || ''}
-                              onChange={(e) => {
-                                const val = parseInt(e.target.value) || null;
-                                const updated = [...profile.education];
-                                updated[idx].end_year = val;
-                                updated[idx].graduation_year = val;
-                                setProfile({ ...profile, education: updated });
-                              }}
-                              className="w-full text-xs bg-white p-2.5 rounded-lg border border-gray-200 font-bold"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-semibold text-gray-700 mb-1">Grading System</label>
-                            <select
-                              value={edu.score_type || 'percentage'}
-                              onChange={(e) => {
-                                const updated = [...profile.education];
-                                updated[idx].score_type = e.target.value;
-                                setProfile({ ...profile, education: updated });
-                              }}
-                              className="w-full text-xs bg-white p-2.5 rounded-lg border border-gray-200"
-                            >
-                              <option value="percentage">Percentage (%)</option>
-                              <option value="cgpa">CGPA (out of 10)</option>
-                            </select>
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-bold text-gray-800 mb-1">
-                              {edu.score_type === 'cgpa' ? 'Score (CGPA) *' : 'Score Percentage (%) *'}
-                            </label>
-                            <input
-                              type="number"
-                              step="0.01"
-                              max={edu.score_type === 'cgpa' ? '10' : '100'}
-                              min="0"
-                              required
-                              placeholder={edu.score_type === 'cgpa' ? 'e.g. 8.8' : 'e.g. 85.0'}
-                              value={edu.score_type === 'cgpa' ? (edu.cgpa ?? '') : (edu.percentage ?? '')}
-                              onChange={(e) => {
-                                const updated = [...profile.education];
-                                const score = parseFloat(e.target.value) || 0;
-                                if (edu.score_type === 'cgpa') {
-                                  updated[idx].cgpa = score;
-                                  updated[idx].percentage = null;
-                                } else {
-                                  updated[idx].percentage = score;
-                                  updated[idx].cgpa = null;
-                                }
-                                setProfile({ ...profile, education: updated });
-                              }}
-                              className="w-full text-xs bg-white p-2.5 rounded-lg border border-gray-200 font-bold text-emerald-800"
-                            />
-                          </div>
-                        </div>
-                      )}
-
-                      {/* ============================================================== */}
-                      {/* LEVEL 3: Diploma / Polytechnic */}
-                      {/* ============================================================== */}
-                      {isDiploma && (
-                        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-1">
-                          <div className="sm:col-span-2">
-                            <label className="block text-[11px] font-bold text-gray-700 mb-1">Polytechnic / Institute Name *</label>
-                            <input
-                              type="text"
-                              required
-                              placeholder="Enter Polytechnic / Institute Name"
-                              value={edu.institution || ''}
-                              onChange={(e) => {
-                                const updated = [...profile.education];
-                                updated[idx].institution = e.target.value;
-                                setProfile({ ...profile, education: updated });
-                              }}
-                              className="w-full text-xs bg-white p-2.5 rounded-lg border border-gray-200 focus:outline-none focus:border-[#05603a]"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-bold text-gray-700 mb-1">Board / University *</label>
-                            <input
-                              type="text"
-                              required
-                              placeholder="e.g. State Board of Technical Education"
-                              value={edu.board_or_university || ''}
-                              onChange={(e) => {
-                                const updated = [...profile.education];
-                                updated[idx].board_or_university = e.target.value;
-                                setProfile({ ...profile, education: updated });
-                              }}
-                              className="w-full text-xs bg-white p-2.5 rounded-lg border border-gray-200"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-bold text-gray-700 mb-1">Branch / Field *</label>
-                            <input
-                              type="text"
-                              required
-                              placeholder="e.g. Computer Science, Mechanical Engg"
-                              value={edu.major || ''}
-                              onChange={(e) => {
-                                const updated = [...profile.education];
-                                updated[idx].major = e.target.value;
-                                setProfile({ ...profile, education: updated });
-                              }}
-                              className="w-full text-xs bg-white p-2.5 rounded-lg border border-gray-200"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-semibold text-gray-700 mb-1">Start Year</label>
-                            <input
-                              type="number"
-                              placeholder="e.g. 2018"
-                              value={edu.start_year || ''}
-                              onChange={(e) => {
-                                const updated = [...profile.education];
-                                updated[idx].start_year = parseInt(e.target.value) || null;
-                                setProfile({ ...profile, education: updated });
-                              }}
-                              className="w-full text-xs bg-white p-2.5 rounded-lg border border-gray-200"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-semibold text-gray-700 mb-1">End / Passing Year *</label>
-                            <input
-                              type="number"
-                              required
-                              placeholder="e.g. 2021"
-                              value={edu.end_year || edu.graduation_year || ''}
-                              onChange={(e) => {
-                                const val = parseInt(e.target.value) || null;
-                                const updated = [...profile.education];
-                                updated[idx].end_year = val;
-                                updated[idx].graduation_year = val;
-                                setProfile({ ...profile, education: updated });
-                              }}
-                              className="w-full text-xs bg-white p-2.5 rounded-lg border border-gray-200 font-bold"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-semibold text-gray-700 mb-1">Grading System</label>
-                            <select
-                              value={edu.score_type || 'percentage'}
-                              onChange={(e) => {
-                                const updated = [...profile.education];
-                                updated[idx].score_type = e.target.value;
-                                setProfile({ ...profile, education: updated });
-                              }}
-                              className="w-full text-xs bg-white p-2.5 rounded-lg border border-gray-200"
-                            >
-                              <option value="percentage">Percentage (%)</option>
-                              <option value="cgpa">CGPA (out of 10)</option>
-                            </select>
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-bold text-gray-800 mb-1">Score *</label>
-                            <input
-                              type="number"
-                              step="0.01"
-                              required
-                              placeholder={edu.score_type === 'cgpa' ? 'e.g. 8.2' : 'e.g. 80.5'}
-                              value={edu.score_type === 'cgpa' ? (edu.cgpa ?? '') : (edu.percentage ?? '')}
-                              onChange={(e) => {
-                                const updated = [...profile.education];
-                                const score = parseFloat(e.target.value) || 0;
-                                if (edu.score_type === 'cgpa') {
-                                  updated[idx].cgpa = score;
-                                  updated[idx].percentage = null;
-                                } else {
-                                  updated[idx].percentage = score;
-                                  updated[idx].cgpa = null;
-                                }
-                                setProfile({ ...profile, education: updated });
-                              }}
-                              className="w-full text-xs bg-white p-2.5 rounded-lg border border-gray-200 font-bold text-emerald-800"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-semibold text-gray-700 mb-1">Active Backlogs</label>
-                            <input
-                              type="number"
-                              min="0"
-                              value={edu.active_backlogs ?? 0}
-                              onChange={(e) => {
-                                const updated = [...profile.education];
-                                updated[idx].active_backlogs = parseInt(e.target.value) || 0;
-                                setProfile({ ...profile, education: updated });
-                              }}
-                              className="w-full text-xs bg-white p-2.5 rounded-lg border border-gray-200"
-                            />
-                          </div>
-                        </div>
-                      )}
-
-                      {/* ============================================================== */}
-                      {/* LEVEL 4: Undergraduate (B.Tech / B.E. / BCA / B.Sc / B.Com) */}
-                      {/* ============================================================== */}
-                      {isUG && (
-                        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-1">
-                          <div className="sm:col-span-2">
-                            <label className="block text-[11px] font-bold text-gray-700 mb-1">College / Institute Name *</label>
-                            <input
-                              type="text"
-                              required
-                              placeholder="Enter College / Institute Name"
-                              value={edu.institution || ''}
-                              onChange={(e) => {
-                                const updated = [...profile.education];
-                                updated[idx].institution = e.target.value;
-                                setProfile({ ...profile, education: updated });
-                              }}
-                              className="w-full text-xs bg-white p-2.5 rounded-lg border border-gray-200 focus:outline-none focus:border-[#05603a]"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-bold text-gray-700 mb-1">Affiliated University *</label>
-                            <input
-                              type="text"
-                              required
-                              placeholder="e.g. State Tech University / Autonomous"
-                              value={edu.board_or_university || ''}
-                              onChange={(e) => {
-                                const updated = [...profile.education];
-                                updated[idx].board_or_university = e.target.value;
-                                setProfile({ ...profile, education: updated });
-                              }}
-                              className="w-full text-xs bg-white p-2.5 rounded-lg border border-gray-200"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-bold text-gray-700 mb-1">Branch / Major *</label>
-                            <input
-                              type="text"
-                              required
-                              placeholder="e.g. Computer Science & Engineering"
-                              value={edu.major || ''}
-                              onChange={(e) => {
-                                const updated = [...profile.education];
-                                updated[idx].major = e.target.value;
-                                setProfile({ ...profile, education: updated });
-                              }}
-                              className="w-full text-xs bg-white p-2.5 rounded-lg border border-gray-200"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-semibold text-gray-600 mb-1">Start Month</label>
-                            <select
-                              value={edu.start_month || 'August'}
-                              onChange={(e) => {
-                                const updated = [...profile.education];
-                                updated[idx].start_month = e.target.value;
-                                setProfile({ ...profile, education: updated });
-                              }}
-                              className="w-full text-xs bg-white p-2 rounded-lg border border-gray-200"
-                            >
-                              {MONTHS.map((m) => <option key={m} value={m}>{m}</option>)}
-                            </select>
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-semibold text-gray-600 mb-1">Start Year</label>
-                            <input
-                              type="number"
-                              placeholder="e.g. 2021"
-                              value={edu.start_year || ''}
-                              onChange={(e) => {
-                                const updated = [...profile.education];
-                                updated[idx].start_year = parseInt(e.target.value) || null;
-                                setProfile({ ...profile, education: updated });
-                              }}
-                              className="w-full text-xs bg-white p-2 rounded-lg border border-gray-200"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-semibold text-gray-600 mb-1">End / Graduation Month</label>
-                            <select
-                              value={edu.end_month || 'May'}
-                              onChange={(e) => {
-                                const updated = [...profile.education];
-                                updated[idx].end_month = e.target.value;
-                                setProfile({ ...profile, education: updated });
-                              }}
-                              className="w-full text-xs bg-white p-2 rounded-lg border border-gray-200"
-                            >
-                              {MONTHS.map((m) => <option key={m} value={m}>{m}</option>)}
-                            </select>
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-semibold text-gray-600 mb-1">Graduation Year *</label>
-                            <input
-                              type="number"
-                              required
-                              placeholder="e.g. 2025"
-                              value={edu.end_year || edu.graduation_year || ''}
-                              onChange={(e) => {
-                                const val = parseInt(e.target.value) || null;
-                                const updated = [...profile.education];
-                                updated[idx].end_year = val;
-                                updated[idx].graduation_year = val;
-                                setProfile({ ...profile, education: updated });
-                              }}
-                              className="w-full text-xs bg-white p-2 rounded-lg border border-gray-200 font-bold"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-semibold text-gray-700 mb-1">Grading System</label>
-                            <select
-                              value={edu.score_type || 'cgpa'}
-                              onChange={(e) => {
-                                const updated = [...profile.education];
-                                updated[idx].score_type = e.target.value;
-                                setProfile({ ...profile, education: updated });
-                              }}
-                              className="w-full text-xs bg-white p-2 rounded-lg border border-gray-200"
-                            >
-                              <option value="cgpa">CGPA (out of 10)</option>
-                              <option value="percentage">Percentage (%)</option>
-                            </select>
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-bold text-gray-800 mb-1">
-                              {edu.score_type === 'percentage' ? 'Score Percentage (%) *' : 'CGPA (out of 10) *'}
-                            </label>
-                            <input
-                              type="number"
-                              step="0.01"
-                              max={edu.score_type === 'percentage' ? '100' : '10'}
-                              min="0"
-                              required
-                              placeholder={edu.score_type === 'percentage' ? 'e.g. 85.5' : 'e.g. 8.5'}
-                              value={edu.score_type === 'percentage' ? (edu.percentage ?? '') : (edu.cgpa ?? '')}
-                              onChange={(e) => {
-                                const updated = [...profile.education];
-                                const score = parseFloat(e.target.value) || 0;
-                                if (edu.score_type === 'percentage') {
-                                  updated[idx].percentage = score;
-                                  updated[idx].cgpa = null;
-                                } else {
-                                  updated[idx].cgpa = score;
-                                  updated[idx].percentage = null;
-                                }
-                                setProfile({ ...profile, education: updated });
-                              }}
-                              className="w-full text-xs bg-white p-2 rounded-lg border border-gray-200 font-bold text-emerald-800"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-semibold text-gray-700 mb-1">Active Backlogs Count</label>
-                            <input
-                              type="number"
-                              min="0"
-                              value={edu.active_backlogs ?? 0}
-                              onChange={(e) => {
-                                const updated = [...profile.education];
-                                updated[idx].active_backlogs = parseInt(e.target.value) || 0;
-                                setProfile({ ...profile, education: updated });
-                              }}
-                              className="w-full text-xs bg-white p-2 rounded-lg border border-gray-200"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-semibold text-gray-700 mb-1">Total Backlogs History</label>
-                            <input
-                              type="number"
-                              min="0"
-                              value={edu.total_backlogs ?? 0}
-                              onChange={(e) => {
-                                const updated = [...profile.education];
-                                updated[idx].total_backlogs = parseInt(e.target.value) || 0;
-                                setProfile({ ...profile, education: updated });
-                              }}
-                              className="w-full text-xs bg-white p-2 rounded-lg border border-gray-200"
-                            />
-                          </div>
-                        </div>
-                      )}
-
-                      {/* ============================================================== */}
-                      {/* LEVEL 5: Postgraduate (M.Tech / MCA / MBA / M.Sc) */}
-                      {/* ============================================================== */}
-                      {isPG && (
-                        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-1">
-                          <div className="sm:col-span-2">
-                            <label className="block text-[11px] font-bold text-gray-700 mb-1">College / University Name *</label>
-                            <input
-                              type="text"
-                              required
-                              placeholder="Enter Postgraduate College / University Name"
-                              value={edu.institution || ''}
-                              onChange={(e) => {
-                                const updated = [...profile.education];
-                                updated[idx].institution = e.target.value;
-                                setProfile({ ...profile, education: updated });
-                              }}
-                              className="w-full text-xs bg-white p-2.5 rounded-lg border border-gray-200 focus:outline-none focus:border-[#05603a]"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-bold text-gray-700 mb-1">Degree Name *</label>
-                            <input
-                              type="text"
-                              required
-                              placeholder="e.g. M.Tech / MCA / MBA / M.Sc"
-                              value={edu.board_or_university || ''}
-                              onChange={(e) => {
-                                const updated = [...profile.education];
-                                updated[idx].board_or_university = e.target.value;
-                                setProfile({ ...profile, education: updated });
-                              }}
-                              className="w-full text-xs bg-white p-2.5 rounded-lg border border-gray-200"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-bold text-gray-700 mb-1">Specialization / Major *</label>
-                            <input
-                              type="text"
-                              required
-                              placeholder="e.g. Artificial Intelligence / Data Science"
-                              value={edu.major || ''}
-                              onChange={(e) => {
-                                const updated = [...profile.education];
-                                updated[idx].major = e.target.value;
-                                setProfile({ ...profile, education: updated });
-                              }}
-                              className="w-full text-xs bg-white p-2.5 rounded-lg border border-gray-200"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-semibold text-gray-600 mb-1">Start Month & Year</label>
-                            <div className="grid grid-cols-2 gap-1.5">
-                              <select
-                                value={edu.start_month || 'August'}
-                                onChange={(e) => {
-                                  const updated = [...profile.education];
-                                  updated[idx].start_month = e.target.value;
-                                  setProfile({ ...profile, education: updated });
-                                }}
-                                className="w-full text-xs bg-white p-2 rounded-lg border border-gray-200"
-                              >
-                                {MONTHS.map((m) => <option key={m} value={m}>{m}</option>)}
-                              </select>
-                              <input
-                                type="number"
-                                placeholder="2023"
-                                value={edu.start_year || ''}
-                                onChange={(e) => {
-                                  const updated = [...profile.education];
-                                  updated[idx].start_year = parseInt(e.target.value) || null;
-                                  setProfile({ ...profile, education: updated });
-                                }}
-                                className="w-full text-xs bg-white p-2 rounded-lg border border-gray-200"
-                              />
-                            </div>
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-semibold text-gray-600 mb-1">Graduation Month & Year *</label>
-                            <div className="grid grid-cols-2 gap-1.5">
-                              <select
-                                value={edu.end_month || 'May'}
-                                onChange={(e) => {
-                                  const updated = [...profile.education];
-                                  updated[idx].end_month = e.target.value;
-                                  setProfile({ ...profile, education: updated });
-                                }}
-                                className="w-full text-xs bg-white p-2 rounded-lg border border-gray-200"
-                              >
-                                {MONTHS.map((m) => <option key={m} value={m}>{m}</option>)}
-                              </select>
-                              <input
-                                type="number"
-                                required
-                                placeholder="2025"
-                                value={edu.end_year || edu.graduation_year || ''}
-                                onChange={(e) => {
-                                  const val = parseInt(e.target.value) || null;
-                                  const updated = [...profile.education];
-                                  updated[idx].end_year = val;
-                                  updated[idx].graduation_year = val;
-                                  setProfile({ ...profile, education: updated });
-                                }}
-                                className="w-full text-xs bg-white p-2 rounded-lg border border-gray-200 font-bold"
-                              />
-                            </div>
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-semibold text-gray-700 mb-1">Grading System</label>
-                            <select
-                              value={edu.score_type || 'cgpa'}
-                              onChange={(e) => {
-                                const updated = [...profile.education];
-                                updated[idx].score_type = e.target.value;
-                                setProfile({ ...profile, education: updated });
-                              }}
-                              className="w-full text-xs bg-white p-2 rounded-lg border border-gray-200"
-                            >
-                              <option value="cgpa">CGPA (out of 10)</option>
-                              <option value="percentage">Percentage (%)</option>
-                            </select>
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-bold text-gray-800 mb-1">
-                              {edu.score_type === 'percentage' ? 'Score Percentage (%) *' : 'CGPA (out of 10) *'}
-                            </label>
-                            <input
-                              type="number"
-                              step="0.01"
-                              max={edu.score_type === 'percentage' ? '100' : '10'}
-                              min="0"
-                              required
-                              placeholder={edu.score_type === 'percentage' ? 'e.g. 88.0' : 'e.g. 8.8'}
-                              value={edu.score_type === 'percentage' ? (edu.percentage ?? '') : (edu.cgpa ?? '')}
-                              onChange={(e) => {
-                                const updated = [...profile.education];
-                                const score = parseFloat(e.target.value) || 0;
-                                if (edu.score_type === 'percentage') {
-                                  updated[idx].percentage = score;
-                                  updated[idx].cgpa = null;
-                                } else {
-                                  updated[idx].cgpa = score;
-                                  updated[idx].percentage = null;
-                                }
-                                setProfile({ ...profile, education: updated });
-                              }}
-                              className="w-full text-xs bg-white p-2 rounded-lg border border-gray-200 font-bold text-emerald-800"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-semibold text-gray-700 mb-1">Active Backlogs Count</label>
-                            <input
-                              type="number"
-                              min="0"
-                              value={edu.active_backlogs ?? 0}
-                              onChange={(e) => {
-                                const updated = [...profile.education];
-                                updated[idx].active_backlogs = parseInt(e.target.value) || 0;
-                                setProfile({ ...profile, education: updated });
-                              }}
-                              className="w-full text-xs bg-white p-2 rounded-lg border border-gray-200"
-                            />
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
+          <EducationSection profile={profile} setProfile={setProfile} />
         )}
 
         {/* 6. SKILLS & LANGUAGES */}
@@ -2516,9 +1906,11 @@ export default function CareerProfilePage() {
             >
               {saving ? 'Saving...' : 'Save Profile'}
             </button>
+            </div>
           </div>
+        </form>
         </div>
-      </form>
+      </div>
     </div>
   );
 }

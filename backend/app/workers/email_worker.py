@@ -58,8 +58,11 @@ async def poll_connected_inboxes():
                         else:
                             continue
 
-                        if res.get("synced_count", 0) > 0:
-                            logger.info(f"⚡ [EmailWorker-Realtime] Ingested {res['synced_count']} new opportunities from {provider} ({account}) within seconds!")
+                        if res.get("synced_count", 0) > 0 or res.get("updated_count", 0) > 0:
+                            logger.info(
+                                f"⚡ [EmailWorker-Realtime] {provider} ({account}): "
+                                f"+{res.get('synced_count', 0)} new, {res.get('updated_count', 0)} pipeline updates!"
+                            )
                     except Exception as conn_err:
                         logger.error(f"[EmailWorker] Error syncing {provider} inbox {account}: {conn_err}")
         except Exception as e:
