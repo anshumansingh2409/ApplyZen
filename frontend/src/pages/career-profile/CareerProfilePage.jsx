@@ -68,6 +68,7 @@ const MONTHS = [
 export default function CareerProfilePage() {
   const { user, updateUser } = useAuth();
   const avatarDirtyRef = useRef(false);
+  const lastSavedRef = useRef(null);
   const [searchParams] = useSearchParams();
   const initialTab = searchParams.get('tab') || 'personal';
   const [profile, setProfile] = useState(null);
@@ -213,7 +214,11 @@ export default function CareerProfilePage() {
             legal_declaration_policy: 'ASK_USER'
           }
         };
+        lastSavedRef.current = data || {};
         setProfile(sanitized);
+        if (sanitized.avatar_url && sanitized.avatar_url !== user?.avatar_url) {
+          updateUser({ avatar_url: sanitized.avatar_url });
+        }
         window.dispatchEvent(new CustomEvent('applyzen-profile-updated', { detail: sanitized }));
       } catch (err) {
         console.error('Error fetching career profile:', err);
@@ -317,13 +322,14 @@ export default function CareerProfilePage() {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      // Compress to crisp 256x256 JPEG (~12-25 KB) so profile saves are instant!
-      const compressed = await compressImageToDataUrl(file, 256, 0.8);
+      // Compress to crisp 192x192 JPEG (~6-12 KB) so profile loads/saves stay instant
+      const compressed = await compressImageToDataUrl(file, 192, 0.72);
       avatarDirtyRef.current = true;
       setProfile((prev) => ({ ...prev, avatar_url: compressed }));
       // Immediately update header avatar & persist ONLY the tiny avatar payload
       updateUser({ avatar_url: compressed });
       await profileService.updateProfile({ avatar_url: compressed });
+      if (lastSavedRef.current) lastSavedRef.current.avatar_url = compressed;
       avatarDirtyRef.current = false;
       setNotice('Profile photo updated!');
       setTimeout(() => setNotice(''), 2500);
@@ -339,6 +345,7 @@ export default function CareerProfilePage() {
     updateUser({ avatar_url: null });
     try {
       await profileService.updateProfile({ avatar_url: '' });
+      if (lastSavedRef.current) lastSavedRef.current.avatar_url = '';
       avatarDirtyRef.current = false;
       setNotice('Profile photo removed.');
       setTimeout(() => setNotice(''), 2500);
@@ -395,35 +402,62 @@ export default function CareerProfilePage() {
         reason: rawGap.reason || ''
       };
 
-      const payload = {
+      const fullPayload = {
         ...profile,
         is_fresher: Boolean(profile.is_fresher),
         experience: cleanedExperience,
         gap_year: cleanedGap
       };
-      // Skip re-sending base64 avatar on every save unless user actually changed it
+      // Skip re-sending base64 avatar unless user actually changed it
       if (!avatarDirtyRef.current) {
-        delete payload.avatar_url;
+        delete fullPayload.avatar_url;
       }
 
-      const updated = await profileService.updateProfile(payload);
-      const nextAvatar = avatarDirtyRef.current ? (payload.avatar_url || null) : (profile?.avatar_url || user?.avatar_url || null);
-      avatarDirtyRef.current = false;
+      // Send only fields that changed compared to last saved server state
+      const SKIP_KEYS = new Set(['_id', 'id', 'user_id', 'created_at', 'updated_at']);
+      const prevSaved = lastSavedRef.current;
+      const diffPayload = {};
+      if (prevSaved && typeof prevSaved === 'object') {
+        Object.keys(fullPayload).forEach((key) => {
+          if (SKIP_KEYS.has(key)) return;
+          if (JSON.stringify(fullPayload[key]) !== JSON.stringify(prevSaved[key])) {
+            diffPayload[key] = fullPayload[key];
+          }
+        });
+      } else {
+        Object.keys(fullPayload).forEach((key) => {
+          if (!SKIP_KEYS.has(key)) diffPayload[key] = fullPayload[key];
+        });
+      }
 
-      // Keep top-right header avatar & AuthContext synced immediately
+      if (Object.keys(diffPayload).length === 0) {
+        setNotice('Profile is already up to date!');
+        setTimeout(() => setNotice(''), 2500);
+        return;
+      }
+
+      const wasAvatarDirty = avatarDirtyRef.current;
+      const updated = await profileService.updateProfile(diffPayload);
+      avatarDirtyRef.current = false;
+      lastSavedRef.current = { ...(lastSavedRef.current || {}), ...diffPayload };
+
+      // Keep top-right header avatar & AuthContext synced only when changed
       const computedFullName =
         updated?.full_name?.trim() ||
-        [updated?.first_name || profile?.first_name, updated?.last_name || profile?.last_name].filter(Boolean).join(' ').trim();
+        [profile?.first_name, profile?.last_name].filter(Boolean).join(' ').trim();
       const userPatch = {};
-      if (nextAvatar !== undefined) userPatch.avatar_url = nextAvatar;
-      if (computedFullName) userPatch.full_name = computedFullName;
+      if (wasAvatarDirty) userPatch.avatar_url = diffPayload.avatar_url || null;
+      if (computedFullName && computedFullName !== (user?.full_name || '').trim()) {
+        userPatch.full_name = computedFullName;
+      }
       if (Object.keys(userPatch).length > 0) updateUser(userPatch);
 
       const nextProfile = {
         ...profile,
+        ...diffPayload,
         ...updated,
-        avatar_url: updated?.avatar_url ?? profile?.avatar_url ?? '',
-        is_fresher: updated?.is_fresher !== undefined ? Boolean(updated.is_fresher) : Boolean(payload.is_fresher),
+        avatar_url: wasAvatarDirty ? (updated?.avatar_url ?? diffPayload.avatar_url ?? '') : (profile?.avatar_url ?? ''),
+        is_fresher: updated?.is_fresher !== undefined ? Boolean(updated.is_fresher) : Boolean(fullPayload.is_fresher),
         experience: updated?.experience !== undefined ? updated.experience : cleanedExperience
       };
       setProfile(nextProfile);
@@ -765,6 +799,23 @@ export default function CareerProfilePage() {
                       <span className="sm:col-span-4 text-gray-500 dark:text-gray-400 font-medium">Nationality :</span>
                       <span className="sm:col-span-8 font-semibold text-gray-900 dark:text-gray-100">{profile?.nationality || 'Indian'}</span>
                     </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-1 sm:gap-4 items-start pt-1">
+                      <span className="sm:col-span-4 text-gray-500 dark:text-gray-400 font-medium">Bio / Summary :</span>
+                      <div className="sm:col-span-8 flex flex-col items-start gap-1.5">
+                        <p className={`text-sm leading-relaxed ${profile?.bio?.trim() ? 'font-medium text-gray-800 dark:text-gray-200' : 'text-gray-400 italic'}`}>
+                          {profile?.bio?.trim() || 'Not added yet'}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setIsEditingBasic(true)}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-[#05603a] hover:underline cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" />
+                          <span>{profile?.bio?.trim() ? 'Edit bio' : 'Add bio'}</span>
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 </section>
 
@@ -1031,6 +1082,17 @@ export default function CareerProfilePage() {
                     placeholder="Indian"
                     value={profile?.nationality || 'Indian'}
                     onChange={(e) => setProfile({ ...profile, nationality: e.target.value })}
+                    className="w-full text-xs bg-gray-50/70 p-2.5 rounded-lg border border-gray-200 focus:bg-white focus:outline-none focus:border-[#05603a]"
+                  />
+                </div>
+
+                <div className="sm:col-span-3">
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">Bio / Professional Summary</label>
+                  <textarea
+                    rows={3}
+                    placeholder="Write a short summary about your background, skills, and career goals..."
+                    value={profile?.bio || ''}
+                    onChange={(e) => setProfile({ ...profile, bio: e.target.value })}
                     className="w-full text-xs bg-gray-50/70 p-2.5 rounded-lg border border-gray-200 focus:bg-white focus:outline-none focus:border-[#05603a]"
                   />
                 </div>
@@ -1696,7 +1758,7 @@ export default function CareerProfilePage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-4">
                 <div>
                   <label className="block text-xs font-semibold text-gray-700 mb-1">LinkedIn Profile *</label>
                   <input
@@ -1705,7 +1767,7 @@ export default function CareerProfilePage() {
                     placeholder="https://linkedin.com/in/username"
                     value={profile?.linkedin_url || ''}
                     onChange={(e) => setProfile({ ...profile, linkedin_url: e.target.value })}
-                    className="w-full text-xs bg-gray-50/70 p-2.5 rounded-lg border border-gray-200"
+                    className="w-full text-xs bg-gray-50/70 p-2.5 rounded-lg border border-gray-200 focus:bg-white focus:outline-none focus:border-[#05603a]"
                   />
                 </div>
 
@@ -1717,7 +1779,7 @@ export default function CareerProfilePage() {
                     placeholder="https://github.com/username"
                     value={profile?.github_url || ''}
                     onChange={(e) => setProfile({ ...profile, github_url: e.target.value })}
-                    className="w-full text-xs bg-gray-50/70 p-2.5 rounded-lg border border-gray-200"
+                    className="w-full text-xs bg-gray-50/70 p-2.5 rounded-lg border border-gray-200 focus:bg-white focus:outline-none focus:border-[#05603a]"
                   />
                 </div>
 
@@ -1728,7 +1790,7 @@ export default function CareerProfilePage() {
                     placeholder="https://yourname.dev"
                     value={profile?.portfolio_url || ''}
                     onChange={(e) => setProfile({ ...profile, portfolio_url: e.target.value })}
-                    className="w-full text-xs bg-gray-50/70 p-2.5 rounded-lg border border-gray-200"
+                    className="w-full text-xs bg-gray-50/70 p-2.5 rounded-lg border border-gray-200 focus:bg-white focus:outline-none focus:border-[#05603a]"
                   />
                 </div>
 
@@ -1739,18 +1801,7 @@ export default function CareerProfilePage() {
                     placeholder="https://leetcode.com/username"
                     value={profile?.leetcode_url || ''}
                     onChange={(e) => setProfile({ ...profile, leetcode_url: e.target.value })}
-                    className="w-full text-xs bg-gray-50/70 p-2.5 rounded-lg border border-gray-200"
-                  />
-                </div>
-
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">Bio / Professional Summary</label>
-                  <textarea
-                    rows={3}
-                    placeholder="Summary of background and expertise..."
-                    value={profile?.bio || ''}
-                    onChange={(e) => setProfile({ ...profile, bio: e.target.value })}
-                    className="w-full text-xs bg-gray-50/70 p-2.5 rounded-lg border border-gray-200"
+                    className="w-full text-xs bg-gray-50/70 p-2.5 rounded-lg border border-gray-200 focus:bg-white focus:outline-none focus:border-[#05603a]"
                   />
                 </div>
               </div>

@@ -15,7 +15,7 @@ class RedisManager:
     client: Optional[aioredis.Redis] = None
     connected: bool = False
     _last_failed_time: float = 0.0
-    _cooldown_seconds: float = 30.0
+    _cooldown_seconds: float = 300.0
     _memory_cache: Dict[str, Tuple[str, Optional[float]]] = {}
     _rate_limit_cache: Dict[str, Tuple[int, float]] = {}
 
@@ -33,8 +33,8 @@ class RedisManager:
             client = aioredis.from_url(
                 settings.REDIS_URL,
                 decode_responses=True,
-                socket_timeout=1.0,
-                socket_connect_timeout=1.0
+                socket_timeout=0.5,
+                socket_connect_timeout=0.5
             )
             await client.ping()
             self.client = client

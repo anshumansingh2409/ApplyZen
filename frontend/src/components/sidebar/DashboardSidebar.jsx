@@ -136,26 +136,8 @@ export default function DashboardSidebar({ isOpen = false, onClose = () => {} })
           </div>
         </nav>
 
-        {/* User profile & Logout */}
+        {/* Logout */}
         <div className="p-4 border-t border-gray-100 dark:border-gray-800 shrink-0">
-          <div className="flex items-center justify-between p-2.5 rounded-xl bg-gray-50/80 mb-2">
-            <div className="flex items-center gap-2.5 overflow-hidden">
-              <div className="w-8 h-8 rounded-full bg-[#1a73e8] text-white flex items-center justify-center font-bold text-xs ring-2 ring-blue-100 shrink-0">
-                {user?.full_name ? user.full_name.charAt(0) : 'U'}
-              </div>
-              <div className="truncate">
-                <div className="flex items-center gap-1.5">
-                  <p className="text-xs font-bold text-gray-900 truncate">{user?.full_name || 'User'}</p>
-                  {isPro && (
-                    <span className="text-[9px] font-black uppercase tracking-wider bg-emerald-600 text-white px-1 py-0.2 rounded">
-                      PRO
-                    </span>
-                  )}
-                </div>
-                <p className="text-[11px] text-gray-500 truncate">{user?.role || 'Software Engineer'}</p>
-              </div>
-            </div>
-          </div>
           <button
             onClick={() => {
               onClose();

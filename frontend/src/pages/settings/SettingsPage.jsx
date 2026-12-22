@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import {
   User,
@@ -27,12 +27,27 @@ export default function SettingsPage() {
   const { user, updateUser, logout } = useAuth();
   const navigate = useNavigate();
 
-  // AI Settings State (Image 4)
-  const [selectedModel, setSelectedModel] = useState('zen-4-turbo');
-  const [temperature, setTemperature] = useState(80);
-  const [responseLength, setResponseLength] = useState('Balanced');
+  const PREFS_KEY = 'applyzen_settings_prefs';
+  const loadSavedPrefs = () => {
+    try {
+      const raw = localStorage.getItem(PREFS_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  };
+  const initialPrefs = loadSavedPrefs();
+
+  // AI Settings State
+  const [selectedModel, setSelectedModel] = useState(initialPrefs.selectedModel || 'zen-4-turbo');
+  const [temperature, setTemperature] = useState(
+    typeof initialPrefs.temperature === 'number' ? initialPrefs.temperature : 80
+  );
+  const [responseLength, setResponseLength] = useState(initialPrefs.responseLength || 'Balanced');
   const [theme, setTheme] = useState(() => {
     if (typeof window !== 'undefined') {
+      const savedPref = localStorage.getItem('applyzen_theme_pref');
+      if (savedPref === 'Light' || savedPref === 'Dark' || savedPref === 'System') return savedPref;
       const saved = localStorage.getItem('applyzen_theme');
       if (saved === 'dark') return 'Dark';
       if (saved === 'light') return 'Light';
@@ -56,32 +71,87 @@ export default function SettingsPage() {
       root.style.colorScheme = 'light';
     }
     localStorage.setItem('applyzen_theme', effective);
+    localStorage.setItem('applyzen_theme_pref', newTheme);
     window.dispatchEvent(new CustomEvent('applyzen-theme-change', { detail: effective }));
   };
 
-  // Connected Accounts State (Image 3)
-  const [gmailConnected, setGmailConnected] = useState(true);
-  const [outlookConnected, setOutlookConnected] = useState(false);
+  // Connected Accounts State (real status from /integrations/status)
+  const [gmailStatus, setGmailStatus] = useState({ connected: false, account_email: '' });
+  const [outlookStatus, setOutlookStatus] = useState({ connected: false, account_email: '' });
+  const [resumeStats, setResumeStats] = useState({ count: 0, totalMb: 0 });
 
-  // Automation Preferences State (Image 3)
+  // Automation Preferences State
   const [submissionMode, setSubmissionMode] = useState('APPROVAL_MODE');
-  const [autoApply, setAutoApply] = useState(true);
-  const [autoCoverLetters, setAutoCoverLetters] = useState(true);
-  const [appStrategy, setAppStrategy] = useState('Quality Focused (Highly Targeted)');
-  const [confidenceThreshold, setConfidenceThreshold] = useState('Very High (90%+ Match)');
+  const [autoApply, setAutoApply] = useState(
+    initialPrefs.autoApply !== undefined ? Boolean(initialPrefs.autoApply) : true
+  );
+  const [autoCoverLetters, setAutoCoverLetters] = useState(
+    initialPrefs.autoCoverLetters !== undefined ? Boolean(initialPrefs.autoCoverLetters) : true
+  );
+  const [appStrategy, setAppStrategy] = useState(
+    initialPrefs.appStrategy || 'Quality Focused (Highly Targeted)'
+  );
+  const [confidenceThreshold, setConfidenceThreshold] = useState(
+    initialPrefs.confidenceThreshold || 'Very High (90%+ Match)'
+  );
+
+  // Persist local UI/AI preferences automatically
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        PREFS_KEY,
+        JSON.stringify({
+          selectedModel,
+          temperature,
+          responseLength,
+          autoApply,
+          autoCoverLetters,
+          appStrategy,
+          confidenceThreshold,
+        })
+      );
+    } catch {}
+  }, [selectedModel, temperature, responseLength, autoApply, autoCoverLetters, appStrategy, confidenceThreshold]);
 
   useEffect(() => {
-    const fetchAutomationSettings = async () => {
-      try {
-        const res = await api.get('/career-profile');
-        if (res.data?.automation_policy?.application_mode) {
-          setSubmissionMode(res.data.automation_policy.application_mode);
-        }
-      } catch (err) {
-        console.warn('Could not load profile automation policy:', err);
+    let isMounted = true;
+    const fetchSettingsData = async () => {
+      const [profRes, intRes, resRes] = await Promise.all([
+        api.get('/career-profile').catch(() => null),
+        api.get('/integrations/status').catch(() => null),
+        api.get('/resumes').catch(() => null),
+      ]);
+      if (!isMounted) return;
+      if (profRes?.data?.automation_policy?.application_mode) {
+        setSubmissionMode(profRes.data.automation_policy.application_mode);
+      }
+      if (intRes?.data) {
+        setGmailStatus({
+          connected: Boolean(intRes.data.gmail?.connected && !intRes.data.gmail?.needs_reconnect),
+          needs_reconnect: Boolean(intRes.data.gmail?.needs_reconnect),
+          account_email: intRes.data.gmail?.account_email || '',
+        });
+        setOutlookStatus({
+          connected: Boolean(intRes.data.outlook?.connected && !intRes.data.outlook?.needs_reconnect),
+          needs_reconnect: Boolean(intRes.data.outlook?.needs_reconnect),
+          account_email: intRes.data.outlook?.account_email || '',
+        });
+      }
+      if (Array.isArray(resRes?.data)) {
+        const totalBytes = resRes.data.reduce(
+          (sum, r) => sum + Number(r.file_size || r.size_bytes || 0),
+          0
+        );
+        setResumeStats({
+          count: resRes.data.length,
+          totalMb: totalBytes / (1024 * 1024),
+        });
       }
     };
-    fetchAutomationSettings();
+    fetchSettingsData();
+    return () => {
+      isMounted = false;
+    };
   }, []);
 
   const handleSubmissionModeChange = async (newMode) => {
@@ -94,8 +164,11 @@ export default function SettingsPage() {
     }
   };
 
-  // Security & Privacy State (Image 2)
-  const [twoFactorEnabled, setTwoFactorEnabled] = useState(user?.two_factor_enabled || false);
+  // Security & Privacy State
+  const [twoFactorEnabled, setTwoFactorEnabled] = useState(Boolean(user?.two_factor_enabled));
+  useEffect(() => {
+    setTwoFactorEnabled(Boolean(user?.two_factor_enabled));
+  }, [user?.two_factor_enabled]);
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
@@ -392,16 +465,25 @@ export default function SettingsPage() {
           <div className="space-y-3 pt-2">
             <div className="flex items-center justify-between text-xs font-bold text-gray-900">
               <span>Resume Storage</span>
-              <span>42.0 MB / 100 MB</span>
+              <span>
+                {resumeStats.totalMb > 0
+                  ? `${resumeStats.totalMb.toFixed(2)} MB / 100 MB`
+                  : `${resumeStats.count} ${resumeStats.count === 1 ? 'resume' : 'resumes'} stored`}
+              </span>
             </div>
 
             {/* Progress Bar */}
             <div className="w-full bg-gray-100 rounded-full h-3 overflow-hidden">
-              <div className="bg-emerald-600 h-3 rounded-full w-[42%]"></div>
+              <div
+                className="bg-emerald-600 h-3 rounded-full transition-all"
+                style={{ width: `${Math.min(100, Math.max(resumeStats.count > 0 ? 4 : 0, Math.round(resumeStats.totalMb)))}%` }}
+              ></div>
             </div>
 
             <p className="text-xs text-gray-500">
-              Includes 12 resume variants and 85 generated cover letters.
+              {resumeStats.count > 0
+                ? `${resumeStats.count} saved resume ${resumeStats.count === 1 ? 'version' : 'versions'} available for auto-fill.`
+                : 'No resumes uploaded yet. Upload your resume to enable auto-fill.'}
             </p>
 
             <div className="pt-1">
@@ -431,40 +513,64 @@ export default function SettingsPage() {
         {/* Account Cards */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {/* Gmail */}
-          <div className="p-4 rounded-xl border border-emerald-500 bg-emerald-50/20 flex flex-col justify-between">
+          <Link
+            to="/integrations?provider=gmail"
+            className={`p-4 rounded-xl border transition-all flex flex-col justify-between ${
+              gmailStatus.connected
+                ? 'border-emerald-500 bg-emerald-50/20'
+                : gmailStatus.needs_reconnect
+                ? 'border-amber-400 bg-amber-50/30'
+                : 'border-gray-200 bg-gray-50/60 hover:border-gray-300'
+            }`}
+          >
             <div className="flex items-center justify-between mb-3">
               <div className="w-10 h-10 rounded-xl bg-white border border-gray-100 flex items-center justify-center text-red-500 shadow-2xs">
                 <Mail className="w-5 h-5 text-red-500" />
               </div>
-              <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold tracking-wider uppercase">
-                CONNECTED
-              </span>
+              {gmailStatus.connected ? (
+                <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold tracking-wider uppercase">
+                  CONNECTED
+                </span>
+              ) : gmailStatus.needs_reconnect ? (
+                <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold tracking-wider uppercase">
+                  RECONNECT
+                </span>
+              ) : (
+                <span className="px-2 py-0.5 rounded bg-gray-200 text-gray-700 text-[10px] font-bold tracking-wider uppercase">
+                  DISCONNECTED
+                </span>
+              )}
             </div>
-            <div>
+            <div className="min-w-0">
               <h4 className="text-sm font-bold text-gray-900">Gmail</h4>
-              <p className="text-xs text-gray-500 mt-0.5">Synced 2m ago</p>
+              <p className="text-xs text-gray-500 mt-0.5 truncate">
+                {gmailStatus.account_email || (gmailStatus.connected ? 'Active sync' : 'Tap to connect Gmail')}
+              </p>
             </div>
-          </div>
+          </Link>
 
           {/* Outlook */}
-          <div
-            onClick={() => {
-              setOutlookConnected(!outlookConnected);
-              showToast(outlookConnected ? 'Outlook disconnected' : 'Outlook connected');
-            }}
-            className={`p-4 rounded-xl border cursor-pointer transition-all flex flex-col justify-between ${
-              outlookConnected
+          <Link
+            to="/integrations?provider=outlook"
+            className={`p-4 rounded-xl border transition-all flex flex-col justify-between ${
+              outlookStatus.connected
                 ? 'border-emerald-500 bg-emerald-50/20'
-                : 'border-red-300 bg-red-50/30'
+                : outlookStatus.needs_reconnect
+                ? 'border-amber-400 bg-amber-50/30'
+                : 'border-red-200 bg-red-50/20 hover:border-red-300'
             }`}
           >
             <div className="flex items-center justify-between mb-3">
               <div className="w-10 h-10 rounded-xl bg-[#001e3d] flex items-center justify-center text-blue-400 font-bold font-mono shadow-2xs">
                 @
               </div>
-              {outlookConnected ? (
+              {outlookStatus.connected ? (
                 <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold tracking-wider uppercase">
                   CONNECTED
+                </span>
+              ) : outlookStatus.needs_reconnect ? (
+                <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold tracking-wider uppercase">
+                  RECONNECT
                 </span>
               ) : (
                 <span className="px-2 py-0.5 rounded bg-red-100 text-red-700 text-[10px] font-bold tracking-wider uppercase">
@@ -472,13 +578,13 @@ export default function SettingsPage() {
                 </span>
               )}
             </div>
-            <div>
+            <div className="min-w-0">
               <h4 className="text-sm font-bold text-gray-900">Outlook</h4>
-              <p className={`text-xs mt-0.5 ${outlookConnected ? 'text-gray-500' : 'text-red-500 font-medium'}`}>
-                {outlookConnected ? 'Synced just now' : 'Tap to connect'}
+              <p className={`text-xs mt-0.5 truncate ${outlookStatus.connected ? 'text-gray-500' : 'text-red-500 font-medium'}`}>
+                {outlookStatus.account_email || (outlookStatus.connected ? 'Active sync' : 'Tap to connect')}
               </p>
             </div>
-          </div>
+          </Link>
 
           {/* WhatsApp */}
           <div className="p-4 rounded-xl border border-amber-300 bg-amber-50/20 flex flex-col justify-between">

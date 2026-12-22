@@ -112,6 +112,8 @@ async def change_password(
         raise AuthenticationError("Current password is incorrect")
 
     await user_repo.update(current_user["_id"], {"hashed_password": hash_password(new_password)})
+    from app.cache.redis import redis_manager
+    await redis_manager.delete(f"user:session:{current_user['_id']}")
     return {"success": True, "message": "Password changed successfully"}
 
 
@@ -121,7 +123,9 @@ async def toggle_2fa(
     current_user: dict = Depends(get_current_user)
 ):
     from app.database.repositories.user_repository import user_repo
+    from app.cache.redis import redis_manager
     await user_repo.update(current_user["_id"], {"two_factor_enabled": enabled})
+    await redis_manager.delete(f"user:session:{current_user['_id']}")
     return {"success": True, "two_factor_enabled": enabled}
 
 
@@ -152,4 +156,6 @@ async def export_data(current_user: dict = Depends(get_current_user)):
 async def delete_account(current_user: dict = Depends(get_current_user)):
     from app.database.repositories.user_repository import user_repo
     await user_repo.update(current_user["_id"], {"is_active": False, "deleted": True})
+    from app.cache.redis import redis_manager
+    await redis_manager.delete(f"user:session:{current_user['_id']}")
     return {"success": True, "message": "Account has been deleted"}

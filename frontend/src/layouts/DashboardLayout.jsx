@@ -42,7 +42,11 @@ function formatTimeAgo(dateStr) {
 }
 
 export default function DashboardLayout() {
-  const { isAuthenticated, loading, user, logout } = useAuth();
+  const { isAuthenticated, loading, user, logout, updateUser } = useAuth();
+  const userAvatarRef = useRef(user?.avatar_url || '');
+  useEffect(() => {
+    userAvatarRef.current = user?.avatar_url || '';
+  }, [user?.avatar_url]);
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [syncing, setSyncing] = React.useState(false);
@@ -170,6 +174,10 @@ export default function DashboardLayout() {
         if (profRes) {
           const stats = calculateProfileCompletion(profRes);
           setProfilePercent(stats.percentage);
+          if (profRes.avatar_url && profRes.avatar_url !== userAvatarRef.current) {
+            userAvatarRef.current = profRes.avatar_url;
+            updateUser({ avatar_url: profRes.avatar_url });
+          }
         }
 
         if (notifRes?.data && Array.isArray(notifRes.data)) {
@@ -237,6 +245,10 @@ export default function DashboardLayout() {
       if (event?.detail && typeof event.detail === 'object') {
         const stats = calculateProfileCompletion(event.detail);
         setProfilePercent(stats.percentage);
+        if (event.detail.avatar_url && event.detail.avatar_url !== userAvatarRef.current) {
+          userAvatarRef.current = event.detail.avatar_url;
+          updateUser({ avatar_url: event.detail.avatar_url });
+        }
       } else {
         fetchHeaderData();
       }

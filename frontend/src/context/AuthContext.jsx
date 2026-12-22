@@ -62,7 +62,9 @@ export const AuthProvider = ({ children }) => {
   const updateUser = (updatedFields) => {
     setUser((prev) => {
       const nextUser = { ...(prev || {}), ...updatedFields };
-      localStorage.setItem('applyzen_user', JSON.stringify(nextUser));
+      try {
+        localStorage.setItem('applyzen_user', JSON.stringify(nextUser));
+      } catch {}
       return nextUser;
     });
   };
@@ -70,7 +72,9 @@ export const AuthProvider = ({ children }) => {
   const setAuthUser = (userData) => {
     setUser(userData);
     if (userData) {
-      localStorage.setItem('applyzen_user', JSON.stringify(userData));
+      try {
+        localStorage.setItem('applyzen_user', JSON.stringify(userData));
+      } catch {}
     }
   };
 

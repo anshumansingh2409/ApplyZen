@@ -33,8 +33,8 @@ async def get_current_user(authorization: Optional[str] = Header(None)) -> dict:
     if not user:
         raise AuthenticationError("User not found or deactivated", "USER_NOT_FOUND")
 
-    # Cache user for 5 minutes in Redis Cloud
-    await redis_manager.set_json(cache_key, user, ex=300)
+    # Cache user for 15 minutes in Redis / in-memory fallback
+    await redis_manager.set_json(cache_key, user, ex=900)
     return user
 
 
