@@ -4,56 +4,186 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Privacy Policy — ApplyZen</title>
+  <link rel="icon" type="image/png" href="/applyzen-icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <style>
-    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; color: #1f2937; background: #f9fafb; margin: 0; line-height: 1.65; }
-    .wrap { max-width: 780px; margin: 40px auto; background: #fff; border: 1px solid #e5e7eb; border-radius: 16px; padding: 36px 40px; }
-    h1 { color: #05603a; margin: 0 0 4px; font-size: 28px; }
-    h2 { font-size: 18px; margin-top: 26px; color: #111827; }
-    p, li { font-size: 14px; color: #4b5563; }
-    a { color: #05603a; font-weight: 600; }
-    .meta { color: #6b7280; font-size: 13px; border-bottom: 1px solid #e5e7eb; padding-bottom: 16px; margin-bottom: 24px; }
-    .foot { margin-top: 32px; padding-top: 16px; border-top: 1px solid #e5e7eb; display: flex; justify-content: space-between; font-size: 13px; color: #6b7280; }
+    :root { --brand: #05603a; --brand-dark: #034a27; --badge: #e6f4ea; --bg: #fbfdfc; --text: #111827; --muted: #4b5563; --border: #e5e7eb; }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body { margin: 0; font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; line-height: 1.65; }
+    a { color: var(--brand); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .nav { position: sticky; top: 0; z-index: 20; background: rgba(255,255,255,0.92); backdrop-filter: blur(10px); border-bottom: 1px solid var(--border); }
+    .nav-inner { max-width: 1120px; margin: 0 auto; padding: 14px 24px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+    .brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 800; font-size: 18px; color: var(--text); text-decoration: none; }
+    .brand img { height: 32px; width: 32px; border-radius: 8px; }
+    .nav-links { display: flex; align-items: center; gap: 10px; }
+    .btn { display: inline-flex; align-items: center; gap: 6px; padding: 9px 16px; border-radius: 10px; font-size: 13px; font-weight: 700; background: var(--brand); color: #fff; }
+    .btn:hover { background: var(--brand-dark); text-decoration: none; }
+    .hero { position: relative; overflow: hidden; border-bottom: 1px solid var(--border); background: linear-gradient(135deg, #eef9f2 0%, #ffffff 55%, #e6f4ea 100%); }
+    .hero::before { content: ""; position: absolute; inset: 0; opacity: 0.32; background-image: radial-gradient(#05603a 0.7px, transparent 0.7px); background-size: 22px 22px; pointer-events: none; }
+    .hero-inner { position: relative; max-width: 1120px; margin: 0 auto; padding: 48px 24px 52px; }
+    .top-row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 24px; }
+    .back { font-size: 12px; font-weight: 600; color: var(--muted); }
+    .tabs { display: inline-flex; background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 4px; gap: 4px; }
+    .tab { padding: 6px 14px; border-radius: 8px; font-size: 12px; font-weight: 700; color: var(--muted); }
+    .tab.active { background: var(--brand); color: #fff; }
+    .pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px; border-radius: 999px; background: var(--badge); border: 1px solid #bbf7d0; color: var(--brand); font-size: 11px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #10b981; }
+    h1 { font-size: clamp(30px, 5vw, 48px); font-weight: 800; letter-spacing: -0.025em; margin: 16px 0 12px; line-height: 1.12; }
+    h1 span { color: var(--brand); }
+    .lead { font-size: 16px; color: var(--muted); max-width: 680px; margin: 0 0 18px; }
+    .meta-row { display: flex; flex-wrap: wrap; gap: 10px; }
+    .meta-chip { background: #fff; border: 1px solid var(--border); border-radius: 999px; padding: 5px 12px; font-size: 12px; font-weight: 600; color: var(--muted); }
+    .highlights { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-top: 32px; }
+    .hi { background: #fff; border: 1px solid var(--border); border-radius: 16px; padding: 16px; box-shadow: 0 1px 2px rgba(0,0,0,0.03); }
+    .hi strong { display: block; font-size: 13px; color: var(--text); margin-bottom: 4px; }
+    .hi span { font-size: 12px; color: var(--muted); }
+    .layout { max-width: 1120px; margin: 0 auto; padding: 44px 24px 72px; display: grid; grid-template-columns: 240px 1fr; gap: 28px; align-items: start; }
+    .toc { position: sticky; top: 88px; background: #fff; border: 1px solid var(--border); border-radius: 16px; padding: 16px; }
+    .toc-title { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: #9ca3af; margin: 0 8px 10px; }
+    .toc a { display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: 10px; font-size: 12px; font-weight: 600; color: var(--muted); }
+    .toc a:hover { background: var(--badge); color: var(--brand); text-decoration: none; }
+    .num { font-size: 10px; font-weight: 800; color: var(--brand); background: var(--badge); padding: 2px 6px; border-radius: 6px; }
+    .cards { display: flex; flex-direction: column; gap: 18px; }
+    .card { scroll-margin-top: 88px; background: #fff; border: 1px solid var(--border); border-radius: 16px; padding: 24px 28px; box-shadow: 0 1px 2px rgba(0,0,0,0.03); }
+    .card.accent { border: 2px solid rgba(5,96,58,0.25); background: linear-gradient(135deg, #f2fbf5, #ffffff); }
+    .card-kicker { font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: var(--brand); }
+    .card h2 { margin: 2px 0 12px; font-size: 19px; font-weight: 800; color: var(--text); }
+    .card p, .card li { font-size: 14px; color: var(--muted); margin: 0 0 8px; }
+    .card ul { padding-left: 18px; margin: 8px 0 0; }
+    .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-top: 8px; }
+    .sub { background: #f9fafb; border: 1px solid #f3f4f6; border-radius: 12px; padding: 14px; }
+    .sub strong { display: block; font-size: 13px; color: var(--text); margin-bottom: 4px; }
+    .sub p { font-size: 12.5px; margin: 0; }
+    .cta { background: linear-gradient(135deg, #05603a, #034a27); color: #fff; border-radius: 16px; padding: 28px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 18px; }
+    .cta h2 { color: #fff; margin: 4px 0 6px; font-size: 20px; }
+    .cta p { color: #d1fae5; margin: 0; font-size: 13px; }
+    .cta a { background: #fff; color: var(--brand); font-weight: 800; font-size: 13px; padding: 11px 18px; border-radius: 12px; }
+    .cta a:hover { background: #ecfdf5; text-decoration: none; }
+    .footer { border-top: 1px solid var(--border); background: #f9fafb; padding: 28px 24px; }
+    .footer-inner { max-width: 1120px; margin: 0 auto; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--muted); }
+    @media (max-width: 860px) { .layout { grid-template-columns: 1fr; } .toc { display: none; } }
   </style>
 </head>
 <body>
-  <main class="wrap">
-    <p><a href="/">&larr; Back to ApplyZen Home</a></p>
-    <h1>Privacy Policy</h1>
-    <p class="meta">Last updated: December 29, 2026 &bull; ApplyZen AI Career Operating System (https://applyzen-aqmq.onrender.com)</p>
+  <header class="nav">
+    <div class="nav-inner">
+      <a class="brand" href="/">
+        <img src="/applyzen-icon.png" alt="ApplyZen" />
+        <span>applyZen</span>
+      </a>
+      <div class="nav-links">
+        <a class="btn" href="/login">Open Dashboard &rarr;</a>
+      </div>
+    </div>
+  </header>
 
-    <h2>1. Overview</h2>
-    <p>ApplyZen helps students and job seekers discover career opportunities from connected email accounts, match resumes, prepare application forms from verified profile data, and track hiring workflows.</p>
+  <section class="hero">
+    <div class="hero-inner">
+      <div class="top-row">
+        <a class="back" href="/">&larr; Back to Home</a>
+        <div class="tabs">
+          <a class="tab active" href="/privacy">Privacy Policy</a>
+          <a class="tab" href="/terms">Terms of Service</a>
+        </div>
+      </div>
 
-    <h2>2. Information We Collect</h2>
-    <ul>
-      <li><strong>Account Information:</strong> Name, email address, profile photo, and OAuth tokens when signing in via email/password, Google, or Microsoft.</li>
-      <li><strong>Career Profile Data:</strong> Education, skills, projects, experience, phone/WhatsApp number, college email, portfolio links, resumes, and consent preferences saved by you.</li>
-      <li><strong>Email Data (Only When Connected):</strong> When you connect Gmail or Outlook, ApplyZen reads only career- and placement-related emails (job notices, assessments, admit cards, interviews, offers, rejections) to detect opportunities and update your pipeline.</li>
-      <li><strong>Application Records:</strong> Extracted form fields, matched resumes, drafted answers, and submission statuses linked to your account.</li>
-    </ul>
+      <div class="pill"><span class="dot"></span> Legal &amp; Trust Center</div>
+      <h1>Privacy <span>Policy</span></h1>
+      <p class="lead">Your career data and inbox privacy come first. Learn exactly what ApplyZen accesses, how we protect it, and how you stay in complete control at all times.</p>
+      <div class="meta-row">
+        <span class="meta-chip">Last updated: December 29, 2026</span>
+        <span class="meta-chip">Google API Limited Use Compliant</span>
+      </div>
 
-    <h2>3. Google API Services User Data Policy (Limited Use)</h2>
-    <p>ApplyZen&rsquo;s use and transfer to any other app of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener noreferrer">Google API Services User Data Policy</a>, including the Limited Use requirements:</p>
-    <ul>
-      <li>We only access Google user data to provide user-facing ApplyZen features you explicitly enable (authentication and job opportunity/application tracking).</li>
-      <li>We do not sell, rent, or trade Google user data or email contents to third parties.</li>
-      <li>We do not use Google Workspace or Gmail data for advertising, profiling, or training generalized AI/ML models.</li>
-      <li>Human access is prohibited except with your explicit consent, for security, or as required by law.</li>
-    </ul>
+      <div class="highlights">
+        <div class="hi"><strong>Zero Data Selling</strong><span>We never sell, rent, or share your emails, resume, or profile with advertisers.</span></div>
+        <div class="hi"><strong>Strict Account Isolation</strong><span>Every connected mailbox and profile is isolated per user over encrypted TLS.</span></div>
+        <div class="hi"><strong>1-Click Permanent Delete</strong><span>Disconnect mail or permanently delete all account data anytime from Settings.</span></div>
+      </div>
+    </div>
+  </section>
 
-    <h2>4. Data Storage &amp; Security</h2>
-    <p>Data is stored in encrypted cloud infrastructure (MongoDB Atlas over TLS and Redis Cloud) and strictly isolated per user account and connected email address. Missing form fields are left empty for manual review.</p>
+  <main class="layout">
+    <aside class="toc">
+      <p class="toc-title">On this page</p>
+      <a href="#overview"><span class="num">01</span> Overview</a>
+      <a href="#collect"><span class="num">02</span> Information We Collect</a>
+      <a href="#google"><span class="num">03</span> Google Limited Use</a>
+      <a href="#storage"><span class="num">04</span> Storage &amp; Security</a>
+      <a href="#deletion"><span class="num">05</span> Disconnect &amp; Deletion</a>
+      <a href="#contact"><span class="num">06</span> Contact Us</a>
+    </aside>
 
-    <h2>5. Disconnect &amp; Deletion</h2>
-    <p>You can disconnect Gmail/Outlook from Integrations, permanently delete your account and all associated data from Settings, or revoke access at <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">Google Account Permissions</a>.</p>
+    <div class="cards">
+      <article id="overview" class="card">
+        <div class="card-kicker">Section 01</div>
+        <h2>Overview</h2>
+        <p>ApplyZen helps students and job seekers discover career opportunities from their connected email accounts, match resumes, prepare application forms from verified profile data, and track hiring workflows at <strong>https://applyzen-aqmq.onrender.com</strong>.</p>
+      </article>
 
-    <h2>6. Contact</h2>
-    <p>Questions or deletion requests: <a href="mailto:anshumansingh2409@gmail.com">anshumansingh2409@gmail.com</a></p>
+      <article id="collect" class="card">
+        <div class="card-kicker">Section 02</div>
+        <h2>Information We Collect</h2>
+        <div class="grid2">
+          <div class="sub"><strong>Account Information</strong><p>Name, email address, profile photo, and OAuth tokens when signing in via email/password, Google, or Microsoft.</p></div>
+          <div class="sub"><strong>Career Profile Data</strong><p>Education, skills, projects, experience, phone/WhatsApp number, college email, resumes, and consent preferences saved by you.</p></div>
+          <div class="sub"><strong>Email Data (Only When Connected)</strong><p>When you connect Gmail or Outlook, we access only career- and placement-related emails (notices, assessments, admit cards, interviews, offers, rejections).</p></div>
+          <div class="sub"><strong>Application Records</strong><p>Extracted form fields, matched resumes, draft answers, timelines, and submission statuses linked strictly to your account.</p></div>
+        </div>
+      </article>
 
-    <div class="foot">
-      <span>&copy; 2026 ApplyZen</span>
-      <a href="/terms">Terms of Service &rarr;</a>
+      <article id="google" class="card accent">
+        <div class="card-kicker">Section 03 &bull; Compliance</div>
+        <h2>Google API Services User Data Policy (Limited Use)</h2>
+        <p>ApplyZen&rsquo;s use and transfer to any other app of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener noreferrer"><strong>Google API Services User Data Policy</strong></a>, including the Limited Use requirements.</p>
+        <ul>
+          <li>We only access Google user data to provide user-facing ApplyZen features you explicitly enable (sign-in and job opportunity/application tracking).</li>
+          <li>We do not sell, rent, or trade Google user data or email contents to third parties.</li>
+          <li>We do not use Google Workspace or Gmail data for advertising, profiling, or training generalized AI/ML models.</li>
+          <li>Human access is prohibited except with your explicit consent, for security, or as required by law.</li>
+        </ul>
+      </article>
+
+      <article id="storage" class="card">
+        <div class="card-kicker">Section 04</div>
+        <h2>How We Use &amp; Store Your Data</h2>
+        <ul>
+          <li>Stored in encrypted cloud infrastructure (MongoDB Atlas over TLS and Redis Cloud), strictly isolated per user account and connected mailbox.</li>
+          <li>Used strictly for form matching and pre-filling with a zero-hallucination policy — missing fields stay empty for manual entry.</li>
+          <li>Optional AI answer drafting sends only the question prompt and relevant profile skills/education to the configured AI provider.</li>
+        </ul>
+      </article>
+
+      <article id="deletion" class="card">
+        <div class="card-kicker">Section 05</div>
+        <h2>Data Retention, Disconnect &amp; Deletion</h2>
+        <p>You can disconnect Gmail/Outlook anytime from <strong>Integrations</strong>, permanently delete your account and all associated records from <strong>Settings</strong>, or revoke access at <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer"><strong>Google Account Permissions</strong></a>.</p>
+      </article>
+
+      <article id="contact" class="cta">
+        <div>
+          <div style="font-size:10px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#a7f3d0;">Section 06 &bull; Privacy Support</div>
+          <h2>Have questions about your data?</h2>
+          <p>Reach out anytime for privacy questions, data exports, or manual deletion requests.</p>
+        </div>
+        <a href="mailto:anshumansingh2409@gmail.com">anshumansingh2409@gmail.com</a>
+      </article>
     </div>
   </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+      <span>&copy; 2026 ApplyZen. All rights reserved.</span>
+      <div style="display:flex;gap:18px;">
+        <a href="/privacy">Privacy Policy</a>
+        <a href="/terms">Terms of Service</a>
+        <a href="/">Home</a>
+      </div>
+    </div>
+  </footer>
 </body>
 </html>
