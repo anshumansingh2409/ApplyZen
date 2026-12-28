@@ -36,13 +36,13 @@ export default function ResumePdfModal({ resume, isOpen, onClose, userProfile })
 
   if (!isOpen || !resume) return null;
 
-  const candidateName = userProfile?.full_name || 'Anshuman Singh';
-  const email = userProfile?.email || resume.user_email || 'anshumansingh2409@gmail.com';
-  const phone = userProfile?.phone || '+91 98765 43210';
-  const location = userProfile?.location || 'Greater Noida / Delhi NCR, India';
+  const candidateName = userProfile?.full_name || [userProfile?.first_name, userProfile?.last_name].filter(Boolean).join(' ').trim() || '';
+  const email = userProfile?.email || resume.user_email || '';
+  const phone = userProfile?.phone || '';
+  const location = userProfile?.location || [userProfile?.city, userProfile?.state, userProfile?.country].filter(Boolean).join(', ');
   const college = userProfile?.college || userProfile?.education?.[0]?.institution || '';
-  const degree = userProfile?.degree || 'B.Tech - Computer Science & Engineering (2023 - 2027)';
-  const cgpa = userProfile?.cgpa || '8.8 / 10.0';
+  const degree = userProfile?.degree || userProfile?.education?.[0]?.degree_name || userProfile?.education?.[0]?.degree || '';
+  const cgpa = userProfile?.cgpa || (userProfile?.education?.[0]?.cgpa ? `${userProfile.education[0].cgpa} / 10.0` : '');
 
   const fileUrl = resumeService.getFileUrl(resume.id || resume._id);
   const skills = resume.skills_extracted && resume.skills_extracted.length > 0
@@ -56,7 +56,7 @@ export default function ResumePdfModal({ resume, isOpen, onClose, userProfile })
   const handleDownload = () => {
     const a = document.createElement('a');
     a.href = fileUrl;
-    a.download = resume.file_name || 'Anshuman_Resume.pdf';
+    a.download = resume.file_name || 'resume.pdf';
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -218,7 +218,7 @@ export default function ResumePdfModal({ resume, isOpen, onClose, userProfile })
                 <div className="mt-3 flex items-center justify-between text-[10px] text-gray-500 pt-2 border-t border-gray-100">
                   <div className="flex items-center gap-3">
                     <span className="font-semibold text-gray-700">Portfolio / GitHub:</span>
-                    <span className="font-mono text-[#05603a]">github.com/anshumansingh2409</span>
+                    <span className="font-mono text-[#05603a]">{userProfile?.github_url || userProfile?.portfolio_url || 'Not added yet'}</span>
                   </div>
                   <div className="flex items-center gap-1.5 text-emerald-800 font-semibold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
                     <ShieldCheck className="w-3 h-3 text-emerald-600" />

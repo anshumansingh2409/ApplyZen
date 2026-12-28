@@ -138,8 +138,8 @@ async def get_resume_file(resume_id: str, current_user: dict = Depends(get_curre
     # Fallback: Generate real PDF stream on the fly so it always opens cleanly
     pdf_bytes = _generate_fallback_pdf(
         title=resume.get("title", "Software Engineer Resume"),
-        name=current_user.get("full_name") or current_user.get("username") or "Anshuman Singh",
-        email=current_user.get("email", "anshumansingh2409@gmail.com"),
+        name=current_user.get("full_name") or current_user.get("username") or "",
+        email=current_user.get("email", ""),
         skills=resume.get("skills_extracted", []),
         summary=resume.get("summary", "")
     )

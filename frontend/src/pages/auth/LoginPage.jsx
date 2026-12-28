@@ -29,9 +29,13 @@ export default function LoginPage({ defaultMode = 'login' }) {
   // View modes: 'login' | 'forgot' | 'reset'
   const [viewMode, setViewMode] = useState(initialMode === 'forgot' || initialMode === 'reset' ? initialMode : 'login');
 
-  // Login form state
+  // Login form state (keep inputs readOnly until first click/focus so browser doesn't auto-fill on load)
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const [inputsUnlocked, setInputsUnlocked] = useState(false);
+  const unlockLoginInputs = () => {
+    if (!inputsUnlocked) setInputsUnlocked(true);
+  };
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [googleModalOpen, setGoogleModalOpen] = useState(false);
@@ -213,6 +217,7 @@ export default function LoginPage({ defaultMode = 'login' }) {
       setForgotSuccess(res.message || 'Password reset successful! You can now sign in.');
       setTimeout(() => {
         setIdentifier(forgotEmail);
+        setInputsUnlocked(true);
         setViewMode('login');
         setForgotSuccess('Password updated successfully. Please enter your new password to sign in.');
       }, 1500);
@@ -356,13 +361,20 @@ export default function LoginPage({ defaultMode = 'login' }) {
                     <Mail className="w-4 h-4" />
                   </div>
                   <input
+                    id="login-identifier"
+                    name="username"
                     type="text"
                     required
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
                     placeholder="name@example.com"
                     autoComplete="username"
-                    className="w-full pl-10 pr-4 py-3 bg-white border border-gray-300 rounded-xl text-sm font-medium text-gray-900 focus:outline-none focus:border-[#05603a] focus:ring-2 focus:ring-emerald-500/20 transition-all shadow-2xs"
+                    readOnly={!inputsUnlocked}
+                    onMouseDown={unlockLoginInputs}
+                    onFocus={unlockLoginInputs}
+                    onTouchStart={unlockLoginInputs}
+                    onClick={unlockLoginInputs}
+                    className="w-full pl-10 pr-4 py-3 bg-white border border-gray-300 rounded-xl text-sm font-medium text-gray-900 focus:outline-none focus:border-[#05603a] focus:ring-2 focus:ring-emerald-500/20 transition-all shadow-2xs cursor-text"
                   />
                 </div>
               </div>
@@ -383,13 +395,20 @@ export default function LoginPage({ defaultMode = 'login' }) {
                     <Lock className="w-4 h-4" />
                   </div>
                   <input
+                    id="login-password"
+                    name="password"
                     type="password"
                     required
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="••••••••"
                     autoComplete="current-password"
-                    className="w-full pl-10 pr-4 py-3 bg-white border border-gray-300 rounded-xl text-sm font-medium text-gray-900 focus:outline-none focus:border-[#05603a] focus:ring-2 focus:ring-emerald-500/20 transition-all shadow-2xs"
+                    readOnly={!inputsUnlocked}
+                    onMouseDown={unlockLoginInputs}
+                    onFocus={unlockLoginInputs}
+                    onTouchStart={unlockLoginInputs}
+                    onClick={unlockLoginInputs}
+                    className="w-full pl-10 pr-4 py-3 bg-white border border-gray-300 rounded-xl text-sm font-medium text-gray-900 focus:outline-none focus:border-[#05603a] focus:ring-2 focus:ring-emerald-500/20 transition-all shadow-2xs cursor-text"
                   />
                 </div>
               </div>

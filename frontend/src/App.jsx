@@ -26,6 +26,8 @@ import AssistantPage from './pages/assistant/AssistantPage';
 import PricingPage from './pages/pricing/PricingPage';
 import SupportPage from './pages/support/SupportPage';
 import SettingsPage from './pages/settings/SettingsPage';
+import PrivacyPolicyPage from './pages/legal/PrivacyPolicyPage';
+import TermsOfServicePage from './pages/legal/TermsOfServicePage';
 
 export default function App() {
   return (
@@ -35,6 +37,8 @@ export default function App() {
           {/* Public Website Routes */}
           <Route element={<PublicLayout />}>
             <Route path="/" element={<LandingPage />} />
+            <Route path="/privacy" element={<PrivacyPolicyPage />} />
+            <Route path="/terms" element={<TermsOfServicePage />} />
           </Route>
 
           {/* Authentication Routes */}

@@ -10,6 +10,13 @@ import urllib.parse
 from typing import Dict, Any, List, Optional, Tuple
 import httpx
 from app.core.logging import logger
+from app.services.form_ai_helper import (
+    split_full_name,
+    extract_char_limit,
+    infer_preferred_domain,
+    is_descriptive_reason_question,
+    generate_form_answer,
+)
 
 HEADERS = {
     "User-Agent": (
@@ -122,6 +129,7 @@ class GoogleFormService:
             id_m = re.search(r'id=["\']([^"\']+)["\']', attrs, re.I)
             aria_m = re.search(r'aria-label=["\']([^"\']+)["\']', attrs, re.I)
             ph_m = re.search(r'placeholder=["\']([^"\']+)["\']', attrs, re.I)
+            maxlen_m = re.search(r'maxlength=["\']?(\d+)["\']?', attrs, re.I)
 
             field_id = id_m.group(1).strip() if id_m else ""
             field_name = name_m.group(1).strip() if name_m else ""
@@ -135,7 +143,7 @@ class GoogleFormService:
                 or field_name.replace("_", " ").replace("-", " ").title()
             )
             raw_label = re.sub(r"\s+", " ", raw_label).strip()
-            if not raw_label or len(raw_label) > 120:
+            if not raw_label or len(raw_label) > 120 or raw_label.lower() in {"[object object]", "undefined", "null"}:
                 continue
 
             dedup_key = raw_label.lower()
@@ -143,6 +151,7 @@ class GoogleFormService:
                 continue
             seen_keys.add(dedup_key)
 
+            val_max = int(maxlen_m.group(1)) if maxlen_m else None
             questions.append({
                 "id": field_id or field_name or str(len(questions) + 1),
                 "label": raw_label,
@@ -152,9 +161,94 @@ class GoogleFormService:
                 "raw_entry_id": field_name or field_id or None,
                 "options": [],
                 "required": "required" in attrs.lower(),
+                "max_chars": extract_char_limit(raw_label, "", val_max),
             })
 
         return {"title": page_title, "questions": questions[:25]}
+
+    async def extract_typeform_structure(self, url: str) -> Optional[Dict[str, Any]]:
+        """
+        Extracts authentic question definitions from public Typeform URLs via Typeform's public form schema API.
+        Expands composite `contact_info` blocks into individual First Name, Last Name, Phone, Email fields.
+        """
+        m = re.search(r"typeform\.com/to/([A-Za-z0-9]+)", url or "", re.I)
+        if not m:
+            return None
+        form_id = m.group(1)
+        api_url = f"https://api.typeform.com/forms/{form_id}"
+        try:
+            async with httpx.AsyncClient(timeout=12.0, headers=HEADERS) as client:
+                res = await client.get(api_url)
+                if res.status_code != 200:
+                    return None
+                data = res.json()
+        except Exception as e:
+            logger.warning(f"[GoogleFormService] Typeform API fetch failed for {form_id}: {e}")
+            return None
+
+        title = str(data.get("title") or "Typeform Registration Form").strip()
+        questions: List[Dict[str, Any]] = []
+        for field in (data.get("fields") or []):
+            ftype = str(field.get("type") or "").lower()
+            ftitle = str(field.get("title") or "").strip()
+            ref = str(field.get("ref") or field.get("id") or "")
+            validations = field.get("validations") or {}
+            required = bool(validations.get("required"))
+            props = field.get("properties") or {}
+            help_text = str(props.get("description") or "").strip()
+            max_len = validations.get("max_length")
+
+            if ftype in {"statement", "group", "welcome_screen", "thankyou_screen"}:
+                continue
+
+            if ftype == "contact_info":
+                sub_fields = props.get("fields") or []
+                if not sub_fields:
+                    sub_fields = [
+                        {"ref": f"{ref}_first_name", "title": "First Name", "validations": {"required": required}},
+                        {"ref": f"{ref}_last_name", "title": "Last Name", "validations": {"required": required}},
+                        {"ref": f"{ref}_phone", "title": "Phone Number", "validations": {"required": required}},
+                        {"ref": f"{ref}_email", "title": "Email", "validations": {"required": required}},
+                    ]
+                for sf in sub_fields:
+                    sf_hidden = bool(sf.get("properties", {}).get("hidden") or sf.get("hidden"))
+                    if sf_hidden:
+                        continue
+                    sf_title = str(sf.get("title") or "").strip()
+                    if not sf_title:
+                        continue
+                    questions.append({
+                        "id": str(sf.get("id") or sf.get("ref") or len(questions) + 1),
+                        "label": sf_title,
+                        "help_text": "",
+                        "type": 0,
+                        "entry_id": str(sf.get("ref") or sf.get("id") or ""),
+                        "raw_entry_id": str(sf.get("ref") or sf.get("id") or ""),
+                        "options": [],
+                        "required": bool((sf.get("validations") or {}).get("required", required)),
+                        "max_chars": None,
+                    })
+                continue
+
+            options: List[str] = []
+            if ftype == "yes_no":
+                options = ["Yes", "No"]
+            elif props.get("choices"):
+                options = [str(c.get("label") or "").strip() for c in props["choices"] if c.get("label")]
+
+            questions.append({
+                "id": str(field.get("id") or ref),
+                "label": ftitle or ref,
+                "help_text": help_text,
+                "type": 1 if ftype == "long_text" else (3 if options else 0),
+                "entry_id": ref or None,
+                "raw_entry_id": ref or None,
+                "options": options,
+                "required": required,
+                "max_chars": extract_char_limit(ftitle, help_text, max_len),
+            })
+
+        return {"title": title, "description": "", "questions": questions, "form_id": form_id}
 
     def extract_form_structure(self, raw_data: list) -> Dict[str, Any]:
         """
@@ -208,6 +302,21 @@ class GoogleFormService:
 
             required = bool(entry_info[2]) if len(entry_info) > 2 and entry_info[2] else False
 
+            # Parse Google Form length validation rule (entry_info[4] = [[type, rule, [value], err_msg]])
+            val_max_len = None
+            if len(entry_info) > 4 and isinstance(entry_info[4], list):
+                for rule in entry_info[4]:
+                    if isinstance(rule, list) and len(rule) >= 3:
+                        try:
+                            rule_type = int(rule[0])
+                            rule_code = int(rule[1])
+                            rule_vals = rule[2]
+                            # type 6 == length validation; code 202 == max character count
+                            if rule_type == 6 and rule_code == 202 and isinstance(rule_vals, list) and rule_vals:
+                                val_max_len = int(rule_vals[0])
+                        except (TypeError, ValueError):
+                            pass
+
             result["questions"].append({
                 "id": str(q_id),
                 "label": label,
@@ -216,7 +325,8 @@ class GoogleFormService:
                 "entry_id": f"entry.{entry_id}" if entry_id else None,
                 "raw_entry_id": str(entry_id) if entry_id else None,
                 "options": options,
-                "required": required
+                "required": required,
+                "max_chars": extract_char_limit(label, help_text, val_max_len),
             })
 
         return result
@@ -287,156 +397,268 @@ class GoogleFormService:
         questions: List[Dict[str, Any]],
         career_profile: Dict[str, Any],
         user_doc: Dict[str, Any],
-        resume_doc: Optional[Dict[str, Any]] = None
+        resume_doc: Optional[Dict[str, Any]] = None,
+        role: str = "",
     ) -> List[Dict[str, Any]]:
         """
-        Maps extracted Google Form questions to verified candidate Career Ground Truth.
-        Selects matching choices for dropdowns and radios, zero hallucination.
+        Maps extracted Google Form / Typeform / HTML form questions to verified candidate Career Ground Truth.
+        Leaves unknown / missing fields EMPTY ('') so the user can fill them manually. Zero hallucination.
         """
         edus = career_profile.get("education", [])
-        edu_ug = next((e for e in edus if any(k in str(e.get("degree", "")).lower() for k in ["undergrad", "b.tech", "b.e", "bachelor", "ug"])), edus[0] if edus else {})
+        edu_ug = next((e for e in edus if any(k in str(e.get("degree", "")).lower() for k in ["undergrad", "b.tech", "b.e", "bachelor", "ug", "bca", "mca"])), edus[0] if edus else {})
         edu_10 = next((e for e in edus if "10" in str(e.get("degree", ""))), None)
         edu_12 = next((e for e in edus if "12" in str(e.get("degree", ""))), None)
-        gap_info = career_profile.get("gap_year", {})
-        prefs = career_profile.get("preferences", {})
-        work_auth = career_profile.get("work_authorization", {})
 
-        full_name = user_doc.get("full_name") or career_profile.get("full_name") or ""
-        email = user_doc.get("email") or career_profile.get("email") or ""
-        phone = career_profile.get("phone") or ""
-        roll_no = career_profile.get("roll_number") or ""
-        college = edu_ug.get("institution") or edu_ug.get("board_or_university") or ""
-        degree = edu_ug.get("degree") or ""
-        branch = edu_ug.get("major") or ""
-        batch = str(edu_ug.get("graduation_year") or edu_ug.get("end_year") or "")
-        cgpa = str(edu_ug.get("cgpa") or "")
-        tenth = str((edu_10.get("percentage") or edu_10.get("score_percentage") if edu_10 else None) or career_profile.get("tenth_percentage") or "")
-        twelfth = str((edu_12.get("percentage") or edu_12.get("score_percentage") if edu_12 else None) or career_profile.get("twelfth_percentage") or "")
-        backlogs = str(edu_ug.get("active_backlogs", 0))
-        linkedin = career_profile.get("linkedin_url") or ""
-        github = career_profile.get("github_url") or ""
-        portfolio = career_profile.get("portfolio_url") or ""
-        city = career_profile.get("city") or ""
-        state = career_profile.get("state") or ""
-        skills_str = ", ".join([s.get("name") if isinstance(s, dict) else str(s) for s in career_profile.get("skills", [])[:6]])
+        raw_full = (career_profile.get("full_name") or user_doc.get("full_name") or "").strip()
+        first_name, last_name, full_name = split_full_name(
+            full_name=raw_full,
+            first_name=career_profile.get("first_name"),
+            last_name=career_profile.get("last_name"),
+        )
+        email = (user_doc.get("email") or career_profile.get("email") or "").strip()
+        college_email = (career_profile.get("college_email") or "").strip()
+        phone = (career_profile.get("phone") or "").strip()
+        roll_no = (career_profile.get("roll_number") or edu_ug.get("roll_number") or "").strip()
+        college = (edu_ug.get("institution") or edu_ug.get("board_or_university") or "").strip()
+        degree = (edu_ug.get("degree_name") or edu_ug.get("degree") or "").strip()
+        branch = (edu_ug.get("major") or "").strip()
+        batch = str(edu_ug.get("graduation_year") or edu_ug.get("end_year") or "").strip()
+        cgpa = str(edu_ug.get("cgpa")) if edu_ug.get("cgpa") is not None else ""
+        tenth_raw = (edu_10.get("percentage") or edu_10.get("score_percentage") if edu_10 else None) or career_profile.get("tenth_percentage")
+        tenth = str(tenth_raw) if tenth_raw is not None else ""
+        twelfth_raw = (edu_12.get("percentage") or edu_12.get("score_percentage") if edu_12 else None) or career_profile.get("twelfth_percentage")
+        twelfth = str(twelfth_raw) if twelfth_raw is not None else ""
+        backlogs_raw = edu_ug.get("active_backlogs")
+        backlogs = str(backlogs_raw) if backlogs_raw is not None else ""
+        linkedin = (career_profile.get("linkedin_url") or "").strip()
+        github = (career_profile.get("github_url") or "").strip()
+        portfolio = (career_profile.get("portfolio_url") or "").strip()
+        city = (career_profile.get("city") or "").strip()
+        state = (career_profile.get("state") or "").strip()
+        consent_yes = bool(career_profile.get("consent_enabled", False))
+        skills_list = [s.get("name") if isinstance(s, dict) else str(s) for s in (career_profile.get("skills") or []) if s]
+        skills_str = ", ".join(s for s in skills_list[:6] if s)
+        referral_name = (career_profile.get("referral_name") or "").strip()
+        referral_code = (career_profile.get("referral_code") or "").strip()
+        preferred_lang = (career_profile.get("preferred_language") or "").strip()
+        lang_list = [l.get("name") if isinstance(l, dict) else str(l) for l in (career_profile.get("languages") or []) if (l.get("name") if isinstance(l, dict) else l)]
+        lang_candidates = [x for x in [preferred_lang, *lang_list] if x]
 
         mapped_fields = []
 
         for q in questions:
             label = q.get("label", "").strip()
+            help_text = q.get("help_text", "").strip()
             label_lower = label.lower()
             options = q.get("options", [])
             q_type = q.get("type", 0)
             entry_id = q.get("entry_id")
+            max_chars = extract_char_limit(label, help_text, q.get("max_chars"))
 
             val = ""
             confidence = 0.98
+            field_source = "career_ground_truth"
 
-            # Matching logic based strictly on question prompt (never fabricate external values like Referral/CR)
-            if any(k in label_lower for k in ["referral", "refferal", "promo code", "class representative", "cr (class"]):
+            # Matching logic based strictly on question prompt (never fabricate missing values)
+            if any(k in label_lower for k in ["promo code", "referral code", "refferal code"]):
+                val = referral_code or referral_name
+                confidence = 0.95 if val else 0.0
+            elif any(k in label_lower for k in ["referral", "refferal"]):
+                val = referral_name or referral_code
+                confidence = 0.95 if val else 0.0
+            elif any(k in label_lower for k in ["class representative", "cr (class", "hod", "tpo name"]):
                 val = ""
-                confidence = 0.50
-            elif any(k in label_lower for k in ["whatsapp", "whats app"]):
+                confidence = 0.0
+            elif any(k in label_lower for k in ["first name", "firstname", "first_name", "given name", "fname"]):
+                val = first_name
+                confidence = 0.99 if val else 0.0
+            elif any(k in label_lower for k in ["last name", "lastname", "last_name", "surname", "family name", "lname"]):
+                val = last_name
+                confidence = 0.99 if val else 0.0
+            elif any(k in label_lower for k in ["whatsapp", "whats app", "wa number", "wa no"]):
+                # Contact number is used wherever WhatsApp number is asked
                 val = phone
+                confidence = 0.98 if val else 0.0
             elif any(k in label_lower for k in ["mobile", "phone", "contact"]):
                 val = phone
-            elif any(k in label_lower for k in ["full name", "applicant name", "candidate name", "your name"]) or label_lower == "name":
+                confidence = 0.98 if val else 0.0
+            elif any(k in label_lower for k in ["full name", "applicant name", "candidate name", "your name", "enter name", "legal name"]) or label_lower in {"name", "name *"}:
                 val = full_name
-            elif any(k in label_lower for k in ["college mail", "official mail", "university mail", "institute mail"]):
+                confidence = 0.99 if val else 0.0
+            elif any(k in label_lower for k in [
+                "college mail", "college e-mail", "college email", "student college",
+                "official mail", "official email", "university mail", "university email",
+                "institute mail", "institute email", "institutional email", "edu email", "edu mail"
+            ]):
+                # Strictly use college_email; leave empty if not added so user can enter it manually
+                val = college_email
+                confidence = 0.99 if val else 0.0
+            elif any(k in label_lower for k in ["mail", "email", "e-mail"]):
                 val = email
-            elif any(k in label_lower for k in ["mail", "email"]):
-                val = email
+                confidence = 0.99 if val else 0.0
             elif any(k in label_lower for k in ["roll", "reg no", "registration no", "prn", "usn", "student id", "enrollment"]):
                 val = roll_no
+                confidence = 0.98 if val else 0.0
+            elif any(k in label_lower for k in [
+                "consent", "have you read", "read the desciption", "read the description",
+                "do you agree", "i agree", "acknowledge", "declaration", "terms and conditions",
+                "confirm that", "permission to share"
+            ]):
+                targets = ["Yes", "YES", "I agree", "Agree", "I have read"] if consent_yes else ["No", "NO", "Disagree"]
+                val = self._match_option(options, targets, allow_default=False) or ("Yes" if consent_yes else "No")
+                confidence = 0.96
             elif any(k in label_lower for k in ["current status", "employment status"]):
-                val = self._match_option(options, ["College / University Student", "Final-Year Student", "Student"]) or "Student"
+                is_fresher_or_student = not career_profile.get("experience")
+                targets = ["Student", "College / University Student", "Final-Year Student"] if is_fresher_or_student else ["Working Professional", "Employed"]
+                val = self._match_option(options, targets, allow_default=False) or (targets[0] if not options else "")
+                confidence = 0.92 if val else 0.0
             elif any(k in label_lower for k in ["academic year", "year of study"]):
-                val = self._match_option(options, ["College Student - 4th Year", "4th Year", "Final Year", "College Student - 3rd Year", "3rd Year"]) or (options[0] if options else "")
+                yr_val = batch
+                targets = ["College Student - 4th Year", "4th Year", "Final Year"] if yr_val in {"2026", "2027"} else ["3rd Year", "2nd Year", "4th Year"]
+                val = self._match_option(options, targets, allow_default=False) or ""
+                confidence = 0.90 if val else 0.0
             elif any(k in label_lower for k in ["college", "university", "institute", "organisation", "organization"]):
-                val = self._match_option(options, [college]) or college
+                val = (self._match_option(options, [college], allow_default=False) if options and college else college)
+                confidence = 0.98 if val else 0.0
             elif any(k in label_lower for k in ["degree", "course", "qualification"]):
-                val = self._match_option(options, [degree, "B.Tech", "B.Tech / B.E."]) or degree
+                val = (self._match_option(options, [degree, "B.Tech", "B.Tech / B.E."], allow_default=False) if options and degree else degree)
+                confidence = 0.98 if val else 0.0
             elif any(k in label_lower for k in ["branch", "department", "stream", "major", "specialization"]):
-                val = self._match_option(options, [branch, "Computer Science", "CSE", "Information Technology"]) or branch
+                val = (self._match_option(options, [branch], allow_default=False) if options and branch else branch)
+                confidence = 0.96 if val else 0.0
             elif any(k in label_lower for k in ["batch", "passing year", "graduation year", "year of passing"]):
-                val = self._match_option(options, [batch, f"Batch of {batch}"]) or batch
+                val = (self._match_option(options, [batch, f"Batch of {batch}"], allow_default=False) if options and batch else batch)
+                confidence = 0.98 if val else 0.0
             elif any(k in label_lower for k in ["cgpa", "gpa"]):
                 val = cgpa
+                confidence = 0.98 if val else 0.0
             elif any(k in label_lower for k in ["10th", "tenth", "ssc"]):
                 val = (f"{tenth}%" if tenth and "%" not in tenth else tenth)
+                confidence = 0.98 if val else 0.0
             elif any(k in label_lower for k in ["12th", "twelfth", "hsc", "intermediate"]):
                 val = (f"{twelfth}%" if twelfth and "%" not in twelfth else twelfth)
+                confidence = 0.98 if val else 0.0
             elif any(k in label_lower for k in ["backlog", "arrear"]):
-                val = self._match_option(options, ["0 (None)", "0", "None", "No"]) or (backlogs if backlogs != "0" else "0")
+                if backlogs != "":
+                    targets = ["0 (None)", "0", "None", "No"] if backlogs == "0" else [backlogs]
+                    val = self._match_option(options, targets, allow_default=False) or backlogs
+                    confidence = 0.95
+                else:
+                    val = ""
+                    confidence = 0.0
             elif any(k in label_lower for k in ["state", "province"]):
-                val = self._match_option(options, [state]) or state
+                val = (self._match_option(options, [state], allow_default=False) if options and state else state)
+                confidence = 0.96 if val else 0.0
             elif any(k in label_lower for k in ["city", "location"]):
-                val = city
-            elif any(k in label_lower for k in ["career domain", "domain are you interested", "interested domain"]):
-                val = self._match_option(options, ["Full Stack Development", "AI/ML", "CSE / IT & Emerging Technology", "Software Engineering"]) or (options[0] if options else skills_str)
-            elif any(k in label_lower for k in ["internship domain", "preferred domain", "technical area"]):
-                val = self._match_option(options, ["Full Stack Development", "Python Full Stack Development", "Agentic AI", "AI/ML", "Python", "Data Science"]) or (options[0] if options else skills_str)
-            elif any(k in label_lower for k in ["why you want", "statement of purpose", "why do you want", "cover letter"]):
-                val = career_profile.get("bio") or (f"Seeking hands-on industry experience applying {skills_str}." if skills_str else "")
+                val = (self._match_option(options, [city], allow_default=False) if options and city else city)
+                confidence = 0.96 if val else 0.0
+            elif any(k in label_lower for k in [
+                "preferred domain", "preffered domain", "domain/ program", "domain/program",
+                "domain / program", "career domain", "domain are you interested",
+                "interested domain", "internship domain", "technical area",
+                "preferred program", "preffered program", "preferred track"
+            ]) or label_lower in {"domain", "program"}:
+                inferred_dom = infer_preferred_domain(options, resume_doc, career_profile, role)
+                val = inferred_dom
+                field_source = "resume_inferred" if val else "empty_manual"
+                confidence = 0.92 if val else 0.0
+            elif is_descriptive_reason_question(label, q_type):
+                # Marked for async AI enrichment in inspect_and_prefill_form
+                val = ""
+                field_source = "pending_ai"
+                confidence = 0.90
             elif any(k in label_lower for k in ["language", "preferred language", "preffered language"]):
-                val = self._match_option(options, ["English", "Hindi"]) or "English"
+                val = self._match_option(options, lang_candidates, allow_default=False) if (options and lang_candidates) else (lang_candidates[0] if lang_candidates else "")
+                confidence = 0.92 if val else 0.0
             elif any(k in label_lower for k in ["linkedin"]):
                 val = linkedin
+                confidence = 0.98 if val else 0.0
             elif any(k in label_lower for k in ["github", "git"]):
                 val = github
-            elif any(k in label_lower for k in ["portfolio", "website", "project"]):
+                confidence = 0.98 if val else 0.0
+            elif any(k in label_lower for k in ["portfolio", "website"]):
                 val = portfolio or github
+                confidence = 0.95 if val else 0.0
             elif any(k in label_lower for k in ["skills", "technologies"]):
-                val = skills_str
+                val = (self._match_option(options, skills_list[:5], allow_default=False) or "") if (options and skills_list) else skills_str
+                confidence = 0.92 if val else 0.0
             elif any(k in label_lower for k in ["relocate", "relocation"]):
-                val = self._match_option(options, ["Yes", "Flexible"]) or "Yes"
+                will_rel = (career_profile.get("preferences") or {}).get("will_relocate")
+                if will_rel is True:
+                    val = self._match_option(options, ["Yes", "Flexible"], allow_default=False) or "Yes"
+                elif will_rel is False:
+                    val = self._match_option(options, ["No"], allow_default=False) or "No"
+                else:
+                    val = ""
+                confidence = 0.95 if val else 0.0
             elif any(k in label_lower for k in ["gender", "sex"]):
-                val = self._match_option(options, [career_profile.get("gender") or ""]) or (career_profile.get("gender") or "")
+                gender = (career_profile.get("gender") or (career_profile.get("eeo_disclosures") or {}).get("gender") or "").strip()
+                val = (self._match_option(options, [gender], allow_default=False) if options and gender else gender)
+                confidence = 0.96 if val else 0.0
             elif any(k in label_lower for k in ["gap", "break"]):
-                val = self._match_option(options, ["No", "None", "0"]) or "No"
+                has_gap = (career_profile.get("gap_year") or {}).get("has_gap")
+                if has_gap is True:
+                    val = self._match_option(options, ["Yes"], allow_default=False) or "Yes"
+                elif has_gap is False:
+                    val = self._match_option(options, ["No", "None", "0"], allow_default=False) or "No"
+                else:
+                    val = ""
+                confidence = 0.92 if val else 0.0
             else:
                 val = ""
-                confidence = 0.60
+                confidence = 0.0
+                field_source = "empty_manual"
+
+            if not val and field_source != "pending_ai":
+                field_source = "empty_manual"
 
             mapped_fields.append({
-                "field_name": label.lower().replace(" ", "_")[:40],
+                "field_name": re.sub(r"[^a-z0-9]+", "_", label_lower).strip("_")[:40] or "field",
                 "field_label": label,
+                "help_text": help_text,
                 "field_type": "select" if options else ("textarea" if q_type == 1 else "text"),
                 "entry_id": entry_id,
                 "value": val,
+                "max_chars": max_chars,
                 "confidence": confidence,
-                "confidence_level": "HIGH" if confidence >= 0.85 else "MEDIUM",
-                "source": "career_ground_truth",
+                "confidence_level": "HIGH" if confidence >= 0.85 else ("MEDIUM" if confidence >= 0.50 else "LOW"),
+                "source": field_source,
                 "required": q.get("required", False),
                 "options": options,
-                "is_approved_by_user": True,
+                "is_approved_by_user": bool(val),
                 "user_edited_value": None
             })
 
         return mapped_fields
 
-    def _match_option(self, available_options: List[str], targets: List[str]) -> Optional[str]:
+    def _match_option(self, available_options: List[str], targets: List[str], allow_default: bool = False) -> Optional[str]:
         """
         Finds the closest option matching any target string.
+        When allow_default is False (default), returns None if nothing matches so we never invent a dropdown choice.
         """
         if not available_options or not targets:
             return None
 
+        clean_targets = [str(t).strip() for t in targets if t and str(t).strip()]
+        if not clean_targets:
+            return None
+
         # 1. Exact match
-        for t in targets:
+        for t in clean_targets:
+            tl = t.lower()
             for opt in available_options:
-                if t.strip().lower() == opt.strip().lower():
+                if tl == opt.strip().lower():
                     return opt
 
         # 2. Substring match
-        for t in targets:
-            tl = t.strip().lower()
+        for t in clean_targets:
+            tl = t.lower()
             for opt in available_options:
                 ol = opt.strip().lower()
-                if tl in ol or ol in tl:
+                if tl in ol or (len(ol) >= 3 and ol in tl):
                     return opt
 
-        return available_options[0] if available_options else None
+        return available_options[0] if (allow_default and available_options) else None
 
     def construct_prefilled_url(self, base_url: str, mapped_fields: List[Dict[str, Any]]) -> str:
         """
@@ -513,6 +735,16 @@ class GoogleFormService:
             form_source = "external_link"
             form_title = f"{company} Link"
             questions = []
+        elif "typeform.com/to/" in final_low:
+            tf_struct = await self.extract_typeform_structure(final_url or form_url)
+            if tf_struct and tf_struct.get("questions"):
+                questions = tf_struct["questions"]
+                form_title = tf_struct.get("title") or f"{company} Registration Form"
+                form_source = "live_typeform"
+                logger.info(f"[GoogleFormService] Extracted {len(questions)} live Typeform fields from '{form_title}'")
+            else:
+                form_source = "external_portal"
+                questions = self.get_fallback_questions(company, role, opp_context)
         else:
             html_struct = self.extract_html_form_questions(html or "", final_url)
             if html_struct.get("questions"):
@@ -524,7 +756,26 @@ class GoogleFormService:
                 form_source = "external_portal"
                 questions = self.get_fallback_questions(company, role, opp_context)
 
-        mapped_fields = self.map_questions_to_ground_truth(questions, career_profile, user_doc, resume_doc)
+        mapped_fields = self.map_questions_to_ground_truth(questions, career_profile, user_doc, resume_doc, role=role)
+
+        # Generate AI answers for open-ended / descriptive questions (e.g. 'Reason For Registering')
+        for field in mapped_fields:
+            if field.get("source") == "pending_ai":
+                ai_answer, ai_src = await generate_form_answer(
+                    question_label=field.get("field_label", ""),
+                    company=company,
+                    role=role,
+                    career_profile=career_profile,
+                    resume_doc=resume_doc,
+                    max_chars=field.get("max_chars"),
+                    help_text=field.get("help_text", ""),
+                )
+                field["value"] = ai_answer
+                field["source"] = ai_src
+                field["confidence"] = 0.92 if ai_src == "ai_generated" else 0.85
+                field["confidence_level"] = "HIGH"
+                field["is_approved_by_user"] = bool(ai_answer)
+
         prefilled_url = self.construct_prefilled_url(final_url or form_url, mapped_fields)
 
         return {

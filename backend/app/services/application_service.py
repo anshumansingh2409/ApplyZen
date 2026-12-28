@@ -53,22 +53,44 @@ class ApplicationService:
                 )
 
                 # Update status to SUBMITTED
+                now_iso = datetime.now(timezone.utc).isoformat()
+                # Merge edited values into `value` so downstream prefilled URLs & UI reflect user edits
+                merged_fields = []
+                for f in new_fields:
+                    fc = dict(f)
+                    if fc.get("user_edited_value") is not None and str(fc.get("user_edited_value")).strip() != "":
+                        fc["value"] = fc["user_edited_value"]
+                    merged_fields.append(fc)
+
+                from app.services.google_form_service import google_form_service
+                target_url = app.get("google_form_url") or app.get("prefilled_url") or app.get("application_url") or ""
+                refreshed_prefilled = google_form_service.construct_prefilled_url(target_url, merged_fields) if target_url else target_url
+
                 await application_repo.update(app_id, {
-                    "form_fields": new_fields,
+                    "form_fields": merged_fields,
+                    "prefilled_url": refreshed_prefilled or app.get("prefilled_url"),
                     "status": ApplicationStatus.SUBMITTED.value,
-                    "updated_at": datetime.now(timezone.utc).isoformat()
+                    "is_submitted": True,
+                    "submitted_at": now_iso,
+                    "updated_at": now_iso
                 })
+
+                is_gf = "docs.google.com/forms" in (target_url or "").lower()
+                sub_desc = (
+                    f"Application marked submitted with {len(merged_fields)} reviewed form fields."
+                    + (" Pre-filled Google Form link is saved for verification." if is_gf else " Verified details are saved in your application record.")
+                )
 
                 await application_repo.update_status(
                     app_id,
                     ApplicationStatus.SUBMITTED,
                     "Application Submitted Successfully 🚀",
-                    f"Candidate reviewed and approved {len(new_fields)} form fields. Submission completed via Playwright."
+                    sub_desc
                 )
 
                 await application_repo.add_ai_log(
                     app_id,
-                    f"Browser worker successfully submitted application to {app.get('company')}.",
+                    f"Application submission recorded for {app.get('company')}.",
                     "BrowserWorker",
                     confidence=1.0
                 )
@@ -79,7 +101,11 @@ class ApplicationService:
                     from app.database.repositories.opportunity_repository import opportunity_repo
                     await opportunity_repo.update(opp_id, {
                         "status": "APPLIED",
-                        "updated_at": datetime.now(timezone.utc).isoformat()
+                        "is_submitted": True,
+                        "submitted_at": now_iso,
+                        "form_fields": merged_fields,
+                        "prefilled_url": refreshed_prefilled or app.get("prefilled_url"),
+                        "updated_at": now_iso
                     })
                     from app.cache.redis import redis_manager
                     await redis_manager.delete(f"cache:opps:{user_id}")

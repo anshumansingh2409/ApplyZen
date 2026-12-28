@@ -7,8 +7,89 @@ from typing import Dict, Any, List, Optional
 from datetime import datetime, timezone, timedelta
 import re
 
-from app.database.mongodb import get_database
+from app.database.mongodb import get_database, db_manager
 from app.cache.redis import redis_manager
+
+_ENSURED_COMPASS_VIEWS: set = set()
+
+
+def compass_opportunities_view_name(account_email: str) -> str:
+    """Generates a valid, readable MongoDB Compass view name scoped to one email."""
+    slug = re.sub(r"[^a-z0-9]+", "_", normalize_account_email(account_email) or "unknown").strip("_")
+    # MongoDB collection names must stay concise (well under 120 bytes)
+    return f"opportunities_{slug[:80]}"
+
+
+async def ensure_compass_email_view(user_id: str, account_email: Optional[str]) -> Optional[str]:
+    """
+    Creates (or refreshes if needed) a read-only MongoDB view per email account so that
+    MongoDB Compass shows ONLY that email's detected opportunities in its own clickable view.
+    Non-destructive: never modifies or deletes documents from `opportunities`.
+    No-op when running against the in-memory test database.
+    """
+    norm_email = normalize_account_email(account_email)
+    if not user_id or not norm_email:
+        return None
+
+    cache_key = (user_id, norm_email)
+    if cache_key in _ENSURED_COMPASS_VIEWS:
+        return compass_opportunities_view_name(norm_email)
+
+    if getattr(db_manager, "is_in_memory", False):
+        return None
+
+    db = get_database()
+    if not hasattr(db, "create_collection") or not hasattr(db, "list_collection_names"):
+        return None
+
+    view_name = compass_opportunities_view_name(norm_email)
+    pipeline = [
+        {
+            "$match": {
+                "user_id": user_id,
+                "connected_account": {
+                    "$regex": f"^{re.escape(norm_email)}$",
+                    "$options": "i"
+                }
+            }
+        }
+    ]
+    try:
+        existing_names = await db.list_collection_names()
+        if view_name not in existing_names:
+            await db.create_collection(view_name, viewOn="opportunities", pipeline=pipeline)
+        else:
+            # Update the existing view pipeline only if it is already a view (never drop a real collection)
+            await db.command({
+                "collMod": view_name,
+                "viewOn": "opportunities",
+                "pipeline": pipeline
+            })
+        _ENSURED_COMPASS_VIEWS.add(cache_key)
+        return view_name
+    except Exception as exc:
+        from app.core.logging import logger
+        logger.debug(f"Could not ensure Compass view '{view_name}': {exc}")
+        return None
+
+
+async def drop_compass_email_view(user_id: str, account_email: Optional[str]) -> bool:
+    """Drops the per-email Compass view when an account is permanently deleted."""
+    norm_email = normalize_account_email(account_email)
+    if not norm_email:
+        return False
+    _ENSURED_COMPASS_VIEWS.discard((user_id, norm_email))
+    if getattr(db_manager, "is_in_memory", False):
+        return False
+    db = get_database()
+    if not hasattr(db, "drop_collection"):
+        return False
+    view_name = compass_opportunities_view_name(norm_email)
+    try:
+        await db.drop_collection(view_name)
+        return True
+    except Exception:
+        return False
 
 
 def normalize_account_email(email: Optional[str]) -> Optional[str]:

@@ -17,7 +17,7 @@ class CareerProfileRepository(BaseRepository):
     async def upsert_by_user_id(self, user_id: str, profile_data: Dict[str, Any]) -> Dict[str, Any]:
         # Single write-only atomic round-trip: never download the full doc (e.g. large avatar_url) back from Atlas
         now_iso = datetime.now(timezone.utc).isoformat()
-        update_doc = {k: v for k, v in profile_data.items() if k not in {"_id", "id"}}
+        update_doc = {k: v for k, v in profile_data.items() if k not in {"_id", "id", "email"}}
         update_doc["user_id"] = user_id
         update_doc["updated_at"] = now_iso
 

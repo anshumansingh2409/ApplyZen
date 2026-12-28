@@ -65,6 +65,21 @@ const MONTHS = [
   'July', 'August', 'September', 'October', 'November', 'December'
 ];
 
+// Smart name split: surname (last word) -> last_name, everything before -> first_name
+const splitFullName = (rawFull = '') => {
+  const cleaned = String(rawFull || '').trim().replace(/\s+/g, ' ');
+  if (!cleaned) return { first_name: '', last_name: '', full_name: '' };
+  const parts = cleaned.split(' ');
+  if (parts.length === 1) {
+    return { first_name: parts[0], last_name: '', full_name: parts[0] };
+  }
+  return {
+    first_name: parts.slice(0, -1).join(' '),
+    last_name: parts[parts.length - 1],
+    full_name: cleaned,
+  };
+};
+
 export default function CareerProfilePage() {
   const { user, updateUser } = useAuth();
   const avatarDirtyRef = useRef(false);
@@ -78,6 +93,7 @@ export default function CareerProfilePage() {
   const [activeTab, setActiveTab] = useState(initialTab);
   const [isEditingBasic, setIsEditingBasic] = useState(false);
   const [newSkill, setNewSkill] = useState({ name: '', category: 'Technical', level: 'Intermediate' });
+  const [newLanguage, setNewLanguage] = useState({ name: '', proficiency: 'Fluent' });
 
   useEffect(() => {
     const tabParam = searchParams.get('tab');
@@ -87,18 +103,36 @@ export default function CareerProfilePage() {
   }, [searchParams]);
 
   useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setProfile(null);
+    lastSavedRef.current = null;
+    avatarDirtyRef.current = false;
+
     const fetchProfile = async () => {
       try {
-        const data = await profileService.getProfile();
+        const data = (await profileService.getProfile()) || {};
+        if (cancelled) return;
         const isFresherUser = Boolean(data.is_fresher);
         const sanitized = {
           ...data,
           avatar_url: data.avatar_url || '',
+          college_email: data.college_email || '',
+          consent_enabled: Boolean(data.consent_enabled),
+          preferred_domain: data.preferred_domain || '',
+          preferred_language: data.preferred_language || '',
+          referral_name: data.referral_name || '',
+          referral_code: data.referral_code || '',
+          full_name: data.full_name || '',
           first_name: data.first_name || '',
           last_name: data.last_name || '',
-          phone_country_code: data.phone_country_code || '+91',
+          legal_name: data.legal_name || '',
+          dob: data.dob || '',
+          gender: data.gender || '',
+          nationality: data.nationality || '',
+          phone_country_code: data.phone_country_code || '',
           phone: data.phone ? data.phone.replace(/^\+\d+\s*/, '') : '',
-          alt_phone_country_code: data.alt_phone_country_code || '+91',
+          alt_phone_country_code: data.alt_phone_country_code || '',
           alt_phone: data.alt_phone ? data.alt_phone.replace(/^\+\d+\s*/, '') : '',
 
           // Current Address
@@ -106,38 +140,35 @@ export default function CareerProfilePage() {
           city: data.city || '',
           state: data.state || '',
           postal_code: data.postal_code || '',
-          country: data.country || 'India',
+          country: data.country || '',
 
           // Permanent Address
-          same_as_permanent: data.same_as_permanent ?? true,
-          permanent_street_address: data.permanent_street_address || data.street_address || '',
-          permanent_city: data.permanent_city || data.city || '',
-          permanent_state: data.permanent_state || data.state || '',
-          permanent_postal_code: data.permanent_postal_code || data.postal_code || '',
-          permanent_country: data.permanent_country || data.country || 'India',
+          same_as_permanent: Boolean(data.same_as_permanent),
+          permanent_street_address: data.permanent_street_address || '',
+          permanent_city: data.permanent_city || '',
+          permanent_state: data.permanent_state || '',
+          permanent_postal_code: data.permanent_postal_code || '',
+          permanent_country: data.permanent_country || '',
 
           is_fresher: isFresherUser,
-          work_authorization: data.work_authorization || {
-            authorized_in_target_country: true,
-            requires_sponsorship: false,
-            visa_status: 'Citizen / Permanent Resident',
-            notice_period_days: 15,
-            serving_notice: false,
-            last_working_day: '',
-            current_ctc: '',
-            expected_ctc: '₹18,00,000 (18 LPA)',
-            currency: 'INR'
+          work_authorization: {
+            authorized_in_target_country: data.work_authorization?.authorized_in_target_country ?? null,
+            requires_sponsorship: Boolean(data.work_authorization?.requires_sponsorship),
+            visa_status: data.work_authorization?.visa_status || '',
+            notice_period_days: data.work_authorization?.notice_period_days ?? null,
+            serving_notice: Boolean(data.work_authorization?.serving_notice),
+            last_working_day: data.work_authorization?.last_working_day || '',
+            current_ctc: data.work_authorization?.current_ctc || '',
+            expected_ctc: data.work_authorization?.expected_ctc || '',
+            currency: data.work_authorization?.currency || ''
           },
-          eeo_disclosures: data.eeo_disclosures || {
-            gender: 'Male',
-            veteran_status: 'I am not a protected veteran',
-            disability_status: 'No, I do not have a disability',
-            ethnicity: 'Asian'
+          eeo_disclosures: {
+            gender: data.eeo_disclosures?.gender || '',
+            veteran_status: data.eeo_disclosures?.veteran_status || '',
+            disability_status: data.eeo_disclosures?.disability_status || '',
+            ethnicity: data.eeo_disclosures?.ethnicity || ''
           },
-          languages: data.languages && data.languages.length > 0 ? data.languages : [
-            { name: 'English', proficiency: 'Fluent' },
-            { name: 'Hindi', proficiency: 'Native' }
-          ],
+          languages: Array.isArray(data.languages) ? data.languages : [],
           education: Array.isArray(data.education)
             ? data.education.map((edu) => ({
                 ...edu,
@@ -164,54 +195,34 @@ export default function CareerProfilePage() {
                 total_backlogs: edu.total_backlogs ?? null,
               }))
             : [],
-          experience: Array.isArray(data.experience)
-            ? data.experience
-            : (isFresherUser ? [] : [
-                {
-                  company: 'Tech Innovators Inc',
-                  role: 'Software Engineering Intern',
-                  employment_type: 'Internship',
-                  location: 'Bengaluru / Remote',
-                  is_current: false,
-                  start_date: '2024-05',
-                  end_date: '2024-08',
-                  description: 'Architected event-driven microservices, accelerated query throughput by 40%, and created automated regression test pipelines.',
-                  skills_used: ['Python', 'FastAPI', 'MongoDB', 'Docker']
-                }
-              ]),
-          projects: data.projects && data.projects.length > 0 ? data.projects : [
-            {
-              title: 'applyZen Autonomous Career Copilot',
-              description: 'Autonomous career management platform that automates application workflows with zero hallucinations and real-time DOM form filling.',
-              technologies: ['React', 'FastAPI', 'MongoDB', 'Playwright'],
-              github_url: 'https://github.com/applicant/applyzen',
-              live_url: 'https://applyzen.dev'
-            }
-          ],
-          certifications: data.certifications || [],
-          skills: data.skills && data.skills.length > 0 ? data.skills : [
-            { name: 'Python', category: 'Technical', level: 'Expert' },
-            { name: 'FastAPI', category: 'Technical', level: 'Advanced' },
-            { name: 'React.js', category: 'Technical', level: 'Advanced' },
-            { name: 'MongoDB', category: 'Technical', level: 'Advanced' }
-          ],
-          linkedin_url: data.linkedin_url || 'https://linkedin.com/in/applicant',
-          github_url: data.github_url || 'https://github.com/applicant',
-          portfolio_url: data.portfolio_url || 'https://applicant.dev',
-          bio: data.bio || 'Software Engineer with expertise in scalable microservices, backend architectures, and AI-driven automation.',
-          gap_year: data.gap_year || { has_gap: false, gap_years: 0, reason: '' },
-          preferences: data.preferences || {
-            desired_roles: ['Software Engineer', 'Full Stack Developer'],
-            preferred_locations: ['Bengaluru', 'Remote', 'Hyderabad'],
-            work_modes: ['Remote', 'Hybrid'],
-            will_relocate: true,
-            notice_period_days: 15
+          experience: Array.isArray(data.experience) ? data.experience : [],
+          projects: Array.isArray(data.projects) ? data.projects : [],
+          certifications: Array.isArray(data.certifications) ? data.certifications : [],
+          skills: Array.isArray(data.skills) ? data.skills : [],
+          linkedin_url: data.linkedin_url || '',
+          github_url: data.github_url || '',
+          portfolio_url: data.portfolio_url || '',
+          leetcode_url: data.leetcode_url || '',
+          bio: data.bio || '',
+          gap_year: {
+            has_gap: Boolean(data.gap_year?.has_gap),
+            gap_years: data.gap_year?.gap_years ?? null,
+            reason: data.gap_year?.reason || ''
           },
-          automation_policy: data.automation_policy || {
-            application_mode: 'APPROVAL_MODE',
-            salary_policy: 'ASK_USER',
-            relocation_policy: 'ALLOW',
-            legal_declaration_policy: 'ASK_USER'
+          preferences: {
+            desired_roles: Array.isArray(data.preferences?.desired_roles) ? data.preferences.desired_roles : [],
+            preferred_locations: Array.isArray(data.preferences?.preferred_locations) ? data.preferences.preferred_locations : [],
+            work_modes: Array.isArray(data.preferences?.work_modes) ? data.preferences.work_modes : [],
+            will_relocate: data.preferences?.will_relocate ?? null,
+            minimum_expected_salary: data.preferences?.minimum_expected_salary ?? null,
+            work_authorization: data.preferences?.work_authorization || '',
+            notice_period_days: data.preferences?.notice_period_days ?? null
+          },
+          automation_policy: {
+            application_mode: data.automation_policy?.application_mode || '',
+            salary_policy: data.automation_policy?.salary_policy || '',
+            relocation_policy: data.automation_policy?.relocation_policy || '',
+            legal_declaration_policy: data.automation_policy?.legal_declaration_policy || ''
           }
         };
         lastSavedRef.current = data || {};
@@ -221,13 +232,16 @@ export default function CareerProfilePage() {
         }
         window.dispatchEvent(new CustomEvent('applyzen-profile-updated', { detail: sanitized }));
       } catch (err) {
-        console.error('Error fetching career profile:', err);
+        if (!cancelled) console.error('Error fetching career profile:', err);
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
     fetchProfile();
-  }, []);
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id, user?.email]);
 
   // Validation function for each tab (Only for tab header tick marks)
   const getTabStatus = (tabId) => {
@@ -354,6 +368,22 @@ export default function CareerProfilePage() {
     }
   };
 
+  const handleConsentSet = async (nextVal) => {
+    const boolVal = Boolean(nextVal);
+    if (Boolean(profile?.consent_enabled) === boolVal) return;
+    setProfile((prev) => ({ ...prev, consent_enabled: boolVal }));
+    try {
+      await profileService.updateProfile({ consent_enabled: boolVal });
+      if (lastSavedRef.current) lastSavedRef.current.consent_enabled = boolVal;
+      setNotice(boolVal ? 'Consent set to Yes.' : 'Consent set to No.');
+      setTimeout(() => setNotice(''), 2500);
+    } catch (err) {
+      console.error('Consent update error:', err);
+      setProfile((prev) => ({ ...prev, consent_enabled: !boolVal }));
+      setNotice('Failed to update consent. Please try again.');
+    }
+  };
+
   const handleCurrentAddressChange = (field, value) => {
     setProfile((prev) => {
       const updated = { ...prev, [field]: value };
@@ -402,8 +432,10 @@ export default function CareerProfilePage() {
         reason: rawGap.reason || ''
       };
 
+      const combinedName = [profile.first_name, profile.last_name].filter(Boolean).join(' ').trim();
       const fullPayload = {
         ...profile,
+        full_name: combinedName || profile.full_name || '',
         is_fresher: Boolean(profile.is_fresher),
         experience: cleanedExperience,
         gap_year: cleanedGap
@@ -473,12 +505,14 @@ export default function CareerProfilePage() {
   };
 
   const completionStats = calculateProfileCompletion(profile);
-  const displayName =
-    profile?.full_name?.trim() ||
+  const savedProfileName =
     [profile?.first_name, profile?.last_name].filter(Boolean).join(' ').trim() ||
-    user?.full_name ||
-    'Candidate';
-  const displayEmail = user?.email || '';
+    profile?.full_name?.trim() ||
+    '';
+  const displayName = savedProfileName || 'Not added yet';
+  const sidebarDisplayName = savedProfileName || 'Complete your profile';
+  const avatarInitial = (savedProfileName || user?.email || 'U').charAt(0).toUpperCase();
+  const displayEmail = user?.email || profile?.email || '';
   const latestCollege = (() => {
     if (!Array.isArray(profile?.education) || profile.education.length === 0) return 'Not added yet';
     const ug = profile.education.find((e) => ['Undergraduate', 'Postgraduate', 'B.Tech', 'MCA'].includes(e.degree) && e.institution?.trim());
@@ -496,7 +530,7 @@ export default function CareerProfilePage() {
     }
   })();
   const formattedPhone = profile?.phone
-    ? `${profile.phone_country_code || '+91'} ${profile.phone}`
+    ? [profile.phone_country_code, profile.phone].filter(Boolean).join(' ')
     : 'Not added yet';
   const formattedCurrentAddress = [
     profile?.street_address,
@@ -537,9 +571,9 @@ export default function CareerProfilePage() {
             <div className="relative group">
               <div className="w-20 h-20 rounded-full bg-emerald-50 border-2 border-gray-200 dark:border-gray-700 overflow-hidden flex items-center justify-center text-[#05603a] font-bold text-2xl shadow-xs">
                 {profile?.avatar_url ? (
-                  <img src={profile.avatar_url} alt={displayName} className="w-full h-full object-cover" />
+                  <img src={profile.avatar_url} alt={sidebarDisplayName} className="w-full h-full object-cover" />
                 ) : (
-                  <span>{displayName.charAt(0).toUpperCase()}</span>
+                  <span>{avatarInitial}</span>
                 )}
               </div>
               <label
@@ -552,7 +586,7 @@ export default function CareerProfilePage() {
             </div>
 
             <h2 className="text-base font-bold text-gray-900 dark:text-gray-100 mt-3 truncate max-w-full">
-              {displayName}
+              {sidebarDisplayName}
             </h2>
             <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5 truncate max-w-full">
               {profile?.roll_number ? `ID: ${profile.roll_number}` : displayEmail || 'ApplyZen Candidate'}
@@ -760,13 +794,44 @@ export default function CareerProfilePage() {
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-1 sm:gap-4 items-center">
                       <span className="sm:col-span-4 text-gray-500 dark:text-gray-400 font-medium">Full Name :</span>
                       <div className="sm:col-span-8 flex items-center gap-2 flex-wrap">
-                        <span className="font-semibold text-gray-900 dark:text-gray-100">{displayName}</span>
-                        {profile?.first_name && (
+                        <span className={savedProfileName ? 'font-semibold text-gray-900 dark:text-gray-100' : 'text-gray-400 italic font-normal'}>{displayName}</span>
+                        {savedProfileName && (
                           <span className="inline-flex items-center gap-1 text-xs font-medium text-[#05603a]">
                             <CheckCircle2 className="w-3.5 h-3.5" />
                             <span>Verified Ground Truth</span>
                           </span>
                         )}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-1 sm:gap-4 items-center">
+                      <span className="sm:col-span-4 text-gray-500 dark:text-gray-400 font-medium">First Name :</span>
+                      <span className={`sm:col-span-8 ${profile?.first_name?.trim() ? 'font-semibold text-gray-900 dark:text-gray-100' : 'text-gray-400 italic font-normal'}`}>
+                        {profile?.first_name?.trim() || splitFullName(savedProfileName).first_name || 'Not added yet'}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-1 sm:gap-4 items-center">
+                      <span className="sm:col-span-4 text-gray-500 dark:text-gray-400 font-medium">Last Name :</span>
+                      <span className={`sm:col-span-8 ${profile?.last_name?.trim() ? 'font-semibold text-gray-900 dark:text-gray-100' : 'text-gray-400 italic font-normal'}`}>
+                        {profile?.last_name?.trim() || splitFullName(savedProfileName).last_name || 'Not added yet'}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-1 sm:gap-4 items-center">
+                      <span className="sm:col-span-4 text-gray-500 dark:text-gray-400 font-medium">Preferred Domain / Program :</span>
+                      <div className="sm:col-span-8 flex items-center gap-2 flex-wrap">
+                        <span className={`font-semibold ${profile?.preferred_domain?.trim() ? 'text-gray-900 dark:text-gray-100' : 'text-emerald-700 dark:text-emerald-400'}`}>
+                          {profile?.preferred_domain?.trim() || 'Auto-selected from your matched resume'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setIsEditingBasic(true)}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-[#05603a] hover:underline cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" />
+                          <span>{profile?.preferred_domain?.trim() ? 'Edit' : 'Customize'}</span>
+                        </button>
                       </div>
                     </div>
 
@@ -777,7 +842,7 @@ export default function CareerProfilePage() {
 
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-1 sm:gap-4 items-center">
                       <span className="sm:col-span-4 text-gray-500 dark:text-gray-400 font-medium">Gender :</span>
-                      <span className="sm:col-span-8 font-semibold text-gray-900 dark:text-gray-100">{profile?.gender || 'Not specified'}</span>
+                      <span className={`sm:col-span-8 ${profile?.gender ? 'font-semibold text-gray-900 dark:text-gray-100' : 'text-gray-400 italic font-normal'}`}>{profile?.gender || 'Not added yet'}</span>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-1 sm:gap-4 items-center">
@@ -797,7 +862,7 @@ export default function CareerProfilePage() {
 
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-1 sm:gap-4 items-center">
                       <span className="sm:col-span-4 text-gray-500 dark:text-gray-400 font-medium">Nationality :</span>
-                      <span className="sm:col-span-8 font-semibold text-gray-900 dark:text-gray-100">{profile?.nationality || 'Indian'}</span>
+                      <span className={`sm:col-span-8 ${profile?.nationality ? 'font-semibold text-gray-900 dark:text-gray-100' : 'text-gray-400 italic font-normal'}`}>{profile?.nationality || 'Not added yet'}</span>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-1 sm:gap-4 items-start pt-1">
@@ -891,6 +956,24 @@ export default function CareerProfilePage() {
                       </div>
                     </div>
 
+                    <div>
+                      <span className="text-xs text-gray-500 dark:text-gray-400 font-medium block">College Email Address</span>
+                      <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+                        <span className={`font-semibold ${profile?.college_email?.trim() ? 'text-gray-900 dark:text-gray-100' : 'text-gray-400 italic font-normal'}`}>
+                          {profile?.college_email?.trim() || 'Not added yet'}
+                        </span>
+                        {profile?.college_email?.trim() && <CheckCircle2 className="w-4 h-4 text-emerald-600" />}
+                        <button
+                          type="button"
+                          onClick={() => setIsEditingBasic(true)}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-[#05603a] hover:underline cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" />
+                          <span>{profile?.college_email?.trim() ? 'Edit' : 'Add'}</span>
+                        </button>
+                      </div>
+                    </div>
+
                     {profile?.alt_phone && (
                       <div>
                         <span className="text-xs text-gray-500 dark:text-gray-400 font-medium block">Alternate Phone Number</span>
@@ -913,6 +996,85 @@ export default function CareerProfilePage() {
                           <span>Edit</span>
                         </button>
                       </div>
+                    </div>
+                  </div>
+                </section>
+
+                {/* Consent Section (clear Yes / No selector) */}
+                <section className="space-y-3">
+                  <div className="border-b border-gray-200 dark:border-gray-800 pb-2.5">
+                    <h2 className="text-base font-bold text-gray-900 dark:text-gray-100">Consent</h2>
+                  </div>
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50/70 dark:bg-gray-900/50">
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2">
+                        <span>Data &amp; Application Consent</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            profile?.consent_enabled
+                              ? 'bg-emerald-100 text-[#05603a]'
+                              : 'bg-gray-200 text-gray-600'
+                          }`}
+                        >
+                          {profile?.consent_enabled ? 'YES' : 'NO'}
+                        </span>
+                      </p>
+                      <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                        Used automatically wherever forms ask for consent, declaration, or &ldquo;Have you read the description?&rdquo; (Yes / No).
+                      </p>
+                    </div>
+                    <div className="inline-flex rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-1 shrink-0 self-start sm:self-center">
+                      <button
+                        type="button"
+                        onClick={() => handleConsentSet(true)}
+                        className={`px-4 py-1.5 rounded-md text-xs font-bold transition-colors cursor-pointer ${
+                          profile?.consent_enabled
+                            ? 'bg-[#05603a] text-white shadow-2xs'
+                            : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700'
+                        }`}
+                      >
+                        Yes
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleConsentSet(false)}
+                        className={`px-4 py-1.5 rounded-md text-xs font-bold transition-colors cursor-pointer ${
+                          !profile?.consent_enabled
+                            ? 'bg-gray-800 text-white shadow-2xs'
+                            : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700'
+                        }`}
+                      >
+                        No
+                      </button>
+                    </div>
+                  </div>
+                </section>
+
+                {/* Referral Section */}
+                <section className="space-y-3">
+                  <div className="flex items-center justify-between border-b border-gray-200 dark:border-gray-800 pb-2.5">
+                    <h2 className="text-base font-bold text-gray-900 dark:text-gray-100">Referral (Optional)</h2>
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingBasic(true)}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#05603a] hover:underline cursor-pointer"
+                    >
+                      <Pencil className="w-3 h-3" />
+                      <span>{profile?.referral_name?.trim() || profile?.referral_code?.trim() ? 'Edit' : 'Add'}</span>
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+                    <div>
+                      <span className="text-xs text-gray-500 dark:text-gray-400 font-medium block">Referral Name / Source</span>
+                      <span className={`mt-0.5 block ${profile?.referral_name?.trim() ? 'font-semibold text-gray-900 dark:text-gray-100' : 'text-gray-400 italic text-xs'}`}>
+                        {profile?.referral_name?.trim() || 'Not added yet'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-xs text-gray-500 dark:text-gray-400 font-medium block">Referral / Promo Code</span>
+                      <span className={`mt-0.5 block ${profile?.referral_code?.trim() ? 'font-semibold text-gray-900 dark:text-gray-100' : 'text-gray-400 italic text-xs'}`}>
+                        {profile?.referral_code?.trim() || 'Not added yet'}
+                      </span>
                     </div>
                   </div>
                 </section>
@@ -967,6 +1129,29 @@ export default function CareerProfilePage() {
 
               {/* Basic Fields */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="sm:col-span-3">
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">Full Name (auto-splits into First &amp; Last Name)</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Anshuman Kumar Singh"
+                    value={profile?.full_name || ''}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const split = splitFullName(val);
+                      setProfile((prev) => ({
+                        ...prev,
+                        full_name: val,
+                        first_name: split.first_name,
+                        last_name: split.last_name,
+                      }));
+                    }}
+                    className="w-full text-xs bg-gray-50/70 p-2.5 rounded-lg border border-gray-200 focus:bg-white focus:outline-none focus:border-[#05603a]"
+                  />
+                  <p className="text-[10px] text-gray-500 mt-1">
+                    Last word (surname) goes into Last Name; everything before it goes into First Name.
+                  </p>
+                </div>
+
                 <div>
                   <label className="block text-xs font-semibold text-gray-700 mb-1">First Name *</label>
                   <input
@@ -974,18 +1159,32 @@ export default function CareerProfilePage() {
                     required
                     placeholder="e.g. Anshuman"
                     value={profile?.first_name || ''}
-                    onChange={(e) => setProfile({ ...profile, first_name: e.target.value })}
+                    onChange={(e) => {
+                      const fn = e.target.value;
+                      setProfile((prev) => ({
+                        ...prev,
+                        first_name: fn,
+                        full_name: [fn.trim(), (prev?.last_name || '').trim()].filter(Boolean).join(' '),
+                      }));
+                    }}
                     className="w-full text-xs bg-gray-50/70 p-2.5 rounded-lg border border-gray-200 focus:bg-white focus:outline-none focus:border-[#05603a]"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">Last Name</label>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">Last Name (Surname)</label>
                   <input
                     type="text"
                     placeholder="e.g. Singh"
                     value={profile?.last_name || ''}
-                    onChange={(e) => setProfile({ ...profile, last_name: e.target.value })}
+                    onChange={(e) => {
+                      const ln = e.target.value;
+                      setProfile((prev) => ({
+                        ...prev,
+                        last_name: ln,
+                        full_name: [(prev?.first_name || '').trim(), ln.trim()].filter(Boolean).join(' '),
+                      }));
+                    }}
                     className="w-full text-xs bg-gray-50/70 p-2.5 rounded-lg border border-gray-200 focus:bg-white focus:outline-none focus:border-[#05603a]"
                   />
                 </div>
@@ -1003,14 +1202,15 @@ export default function CareerProfilePage() {
 
                 {/* Primary Phone with Country Code Dropdown */}
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">Primary Phone *</label>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">Primary Phone / WhatsApp No. *</label>
                   <div className="flex rounded-lg border border-gray-200 bg-gray-50/70 overflow-hidden focus-within:bg-white focus-within:border-[#05603a]">
                     <select
-                      value={profile?.phone_country_code || '+91'}
+                      value={profile?.phone_country_code || ''}
                       onChange={(e) => setProfile({ ...profile, phone_country_code: e.target.value })}
-                      title={COUNTRY_CODES.find((item) => item.code === (profile?.phone_country_code || '+91'))?.label || 'Country code'}
+                      title={COUNTRY_CODES.find((item) => item.code === profile?.phone_country_code)?.label || 'Country code'}
                       className="w-[70px] shrink-0 text-xs bg-transparent border-r border-gray-200 px-2 py-2.5 text-gray-800 font-semibold focus:outline-none cursor-pointer"
                     >
+                      <option value="">Code</option>
                       {COUNTRY_CODES.map((item) => (
                         <option key={item.code} value={item.code} title={item.label}>{item.code}</option>
                       ))}
@@ -1024,6 +1224,7 @@ export default function CareerProfilePage() {
                       className="flex-1 min-w-0 text-xs bg-transparent px-3 py-2.5 focus:outline-none font-medium"
                     />
                   </div>
+                  <p className="text-[10px] text-gray-500 mt-1">Automatically used wherever forms ask for WhatsApp Number.</p>
                 </div>
 
                 {/* Alternate Phone with Country Code Dropdown */}
@@ -1031,11 +1232,12 @@ export default function CareerProfilePage() {
                   <label className="block text-xs font-semibold text-gray-700 mb-1">Alternate Contact No.</label>
                   <div className="flex rounded-lg border border-gray-200 bg-gray-50/70 overflow-hidden focus-within:bg-white focus-within:border-[#05603a]">
                     <select
-                      value={profile?.alt_phone_country_code || '+91'}
+                      value={profile?.alt_phone_country_code || ''}
                       onChange={(e) => setProfile({ ...profile, alt_phone_country_code: e.target.value })}
-                      title={COUNTRY_CODES.find((item) => item.code === (profile?.alt_phone_country_code || '+91'))?.label || 'Country code'}
+                      title={COUNTRY_CODES.find((item) => item.code === profile?.alt_phone_country_code)?.label || 'Country code'}
                       className="w-[70px] shrink-0 text-xs bg-transparent border-r border-gray-200 px-2 py-2.5 text-gray-800 font-semibold focus:outline-none cursor-pointer"
                     >
+                      <option value="">Code</option>
                       {COUNTRY_CODES.map((item) => (
                         <option key={item.code} value={item.code} title={item.label}>{item.code}</option>
                       ))}
@@ -1063,10 +1265,11 @@ export default function CareerProfilePage() {
                 <div>
                   <label className="block text-xs font-semibold text-gray-700 mb-1">Gender</label>
                   <select
-                    value={profile?.gender || 'Male'}
+                    value={profile?.gender || ''}
                     onChange={(e) => setProfile({ ...profile, gender: e.target.value })}
                     className="w-full text-xs bg-gray-50/70 p-2.5 rounded-lg border border-gray-200 focus:bg-white focus:outline-none focus:border-[#05603a]"
                   >
+                    <option value="">Select gender</option>
                     <option value="Male">Male</option>
                     <option value="Female">Female</option>
                     <option value="Non-Binary">Non-Binary</option>
@@ -1079,11 +1282,59 @@ export default function CareerProfilePage() {
                   <input
                     type="text"
                     required
-                    placeholder="Indian"
-                    value={profile?.nationality || 'Indian'}
+                    placeholder="e.g. Indian"
+                    value={profile?.nationality || ''}
                     onChange={(e) => setProfile({ ...profile, nationality: e.target.value })}
                     className="w-full text-xs bg-gray-50/70 p-2.5 rounded-lg border border-gray-200 focus:bg-white focus:outline-none focus:border-[#05603a]"
                   />
+                </div>
+
+                <div className="sm:col-span-3">
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">College Email Address</label>
+                  <input
+                    type="email"
+                    placeholder="e.g. yourname@college.edu"
+                    value={profile?.college_email || ''}
+                    onChange={(e) => setProfile({ ...profile, college_email: e.target.value })}
+                    className="w-full text-xs bg-gray-50/70 p-2.5 rounded-lg border border-gray-200 focus:bg-white focus:outline-none focus:border-[#05603a]"
+                  />
+                </div>
+
+                <div className="sm:col-span-3">
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">Preferred Domain / Program (Optional Override)</label>
+                  <input
+                    type="text"
+                    placeholder="Leave blank to auto-select from your matched resume (e.g. Full Stack Web Development, AI/ML)"
+                    value={profile?.preferred_domain || ''}
+                    onChange={(e) => setProfile({ ...profile, preferred_domain: e.target.value })}
+                    className="w-full text-xs bg-gray-50/70 p-2.5 rounded-lg border border-gray-200 focus:bg-white focus:outline-none focus:border-[#05603a]"
+                  />
+                  <p className="text-[10px] text-gray-500 mt-1">
+                    When blank, ApplyZen automatically picks the best matching domain/program from your resume.
+                  </p>
+                </div>
+
+                <div className="sm:col-span-3 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 mb-1">Referral Name / Source (Optional)</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Senior name, Employee, or CR"
+                      value={profile?.referral_name || ''}
+                      onChange={(e) => setProfile({ ...profile, referral_name: e.target.value })}
+                      className="w-full text-xs bg-gray-50/70 p-2.5 rounded-lg border border-gray-200 focus:bg-white focus:outline-none focus:border-[#05603a]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 mb-1">Referral / Promo Code (Optional)</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. APPLY2026"
+                      value={profile?.referral_code || ''}
+                      onChange={(e) => setProfile({ ...profile, referral_code: e.target.value })}
+                      className="w-full text-xs bg-gray-50/70 p-2.5 rounded-lg border border-gray-200 focus:bg-white focus:outline-none focus:border-[#05603a]"
+                    />
+                  </div>
                 </div>
 
                 <div className="sm:col-span-3">
@@ -1095,6 +1346,52 @@ export default function CareerProfilePage() {
                     onChange={(e) => setProfile({ ...profile, bio: e.target.value })}
                     className="w-full text-xs bg-gray-50/70 p-2.5 rounded-lg border border-gray-200 focus:bg-white focus:outline-none focus:border-[#05603a]"
                   />
+                </div>
+
+                <div className="sm:col-span-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-3.5 rounded-xl border border-gray-200 bg-gray-50/70">
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-gray-900 flex items-center gap-2">
+                        <span>Consent (Data &amp; Application Auto-fill)</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            profile?.consent_enabled
+                              ? 'bg-emerald-100 text-[#05603a]'
+                              : 'bg-gray-200 text-gray-600'
+                          }`}
+                        >
+                          {profile?.consent_enabled ? 'YES' : 'NO'}
+                        </span>
+                      </p>
+                      <p className="text-[11px] text-gray-500 mt-0.5">
+                        Select Yes or No to auto-answer consent/declaration questions in forms.
+                      </p>
+                    </div>
+                    <div className="inline-flex rounded-lg border border-gray-200 bg-white p-1 shrink-0 self-start sm:self-center">
+                      <button
+                        type="button"
+                        onClick={() => setProfile((prev) => ({ ...prev, consent_enabled: true }))}
+                        className={`px-4 py-1.5 rounded-md text-xs font-bold transition-colors cursor-pointer ${
+                          profile?.consent_enabled
+                            ? 'bg-[#05603a] text-white shadow-2xs'
+                            : 'text-gray-600 hover:bg-gray-100'
+                        }`}
+                      >
+                        Yes
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setProfile((prev) => ({ ...prev, consent_enabled: false }))}
+                        className={`px-4 py-1.5 rounded-md text-xs font-bold transition-colors cursor-pointer ${
+                          !profile?.consent_enabled
+                            ? 'bg-gray-800 text-white shadow-2xs'
+                            : 'text-gray-600 hover:bg-gray-100'
+                        }`}
+                      >
+                        No
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -1157,8 +1454,8 @@ export default function CareerProfilePage() {
                     <input
                       type="text"
                       required
-                      placeholder="India"
-                      value={profile?.country || 'India'}
+                      placeholder="e.g. India"
+                      value={profile?.country || ''}
                       onChange={(e) => handleCurrentAddressChange('country', e.target.value)}
                       className="w-full text-xs bg-gray-50/70 p-2.5 rounded-lg border border-gray-200 focus:bg-white focus:outline-none focus:border-[#05603a]"
                     />
@@ -1241,8 +1538,8 @@ export default function CareerProfilePage() {
                       <label className="block text-xs font-semibold text-gray-700 mb-1">Permanent Country</label>
                       <input
                         type="text"
-                        placeholder="India"
-                        value={profile?.permanent_country || 'India'}
+                        placeholder="e.g. India"
+                        value={profile?.permanent_country || ''}
                         onChange={(e) => setProfile({ ...profile, permanent_country: e.target.value })}
                         className="w-full text-xs bg-gray-50/70 p-2.5 rounded-lg border border-gray-200 focus:bg-white focus:outline-none focus:border-[#05603a]"
                       />
@@ -1269,13 +1566,14 @@ export default function CareerProfilePage() {
                 <div>
                   <label className="block text-xs font-semibold text-gray-700 mb-1">Visa / Citizenship Status *</label>
                   <select
-                    value={profile?.work_authorization?.visa_status || 'Citizen / Permanent Resident'}
+                    value={profile?.work_authorization?.visa_status || ''}
                     onChange={(e) => setProfile({
                       ...profile,
                       work_authorization: { ...profile.work_authorization, visa_status: e.target.value }
                     })}
                     className="w-full text-xs bg-gray-50/70 p-2.5 rounded-lg border border-gray-200"
                   >
+                    <option value="">Select visa / citizenship status</option>
                     <option value="Citizen / Permanent Resident">Citizen / Permanent Resident (India / Local)</option>
                     <option value="F-1 OPT / STEM OPT">F-1 Student Visa (OPT / STEM OPT)</option>
                     <option value="H-1B Visa">H-1B Specialty Occupation</option>
@@ -1287,13 +1585,17 @@ export default function CareerProfilePage() {
                 <div>
                   <label className="block text-xs font-semibold text-gray-700 mb-1">Notice Period *</label>
                   <select
-                    value={profile?.work_authorization?.notice_period_days ?? 15}
+                    value={profile?.work_authorization?.notice_period_days ?? ''}
                     onChange={(e) => setProfile({
                       ...profile,
-                      work_authorization: { ...profile.work_authorization, notice_period_days: parseInt(e.target.value) }
+                      work_authorization: {
+                        ...profile.work_authorization,
+                        notice_period_days: e.target.value === '' ? null : parseInt(e.target.value, 10)
+                      }
                     })}
                     className="w-full text-xs bg-gray-50/70 p-2.5 rounded-lg border border-gray-200"
                   >
+                    <option value="">Select notice period</option>
                     <option value={0}>Immediate Joiner (0 days)</option>
                     <option value={15}>15 Days or less</option>
                     <option value={30}>1 Month (30 Days)</option>
@@ -1424,10 +1726,10 @@ export default function CareerProfilePage() {
                         {
                           company: '',
                           role: '',
-                          employment_type: 'Full-time',
+                          employment_type: '',
                           location: '',
-                          start_date: '2023-01',
-                          end_date: 'Present',
+                          start_date: '',
+                          end_date: '',
                           description: ''
                         }
                       ]
@@ -1744,6 +2046,147 @@ export default function CareerProfilePage() {
                 ))}
               </div>
             </div>
+
+            {/* Preferred Languages Card */}
+            <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-2xs space-y-4">
+              <div className="border-b border-gray-100 pb-3 flex items-center justify-between gap-3 flex-wrap">
+                <div className="flex items-center gap-2.5">
+                  <Languages className="w-4 h-4 text-[#05603a]" />
+                  <h2 className="text-sm font-bold text-gray-900">Preferred Languages</h2>
+                </div>
+                {profile?.preferred_language && (
+                  <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-[#05603a] border border-emerald-200 text-[11px] font-bold">
+                    Preferred: {profile.preferred_language}
+                  </span>
+                )}
+              </div>
+
+              {/* Preferred Language Selector */}
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1">Primary Preferred Language</label>
+                <select
+                  value={profile?.preferred_language || ''}
+                  onChange={(e) => setProfile({ ...profile, preferred_language: e.target.value })}
+                  className="w-full sm:w-72 text-xs bg-gray-50/70 p-2.5 rounded-lg border border-gray-200 focus:bg-white focus:outline-none focus:border-[#05603a]"
+                >
+                  <option value="">Select preferred language</option>
+                  {Array.from(
+                    new Set([
+                      ...(profile?.languages || []).map((l) => (typeof l === 'string' ? l : l?.name)).filter(Boolean),
+                      'English',
+                      'Hindi',
+                      ...(profile?.preferred_language ? [profile.preferred_language] : []),
+                    ])
+                  ).map((langName) => (
+                    <option key={langName} value={langName}>{langName}</option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Add Language Row */}
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                <input
+                  type="text"
+                  placeholder="Add language (e.g. English, Hindi, Spanish, German)..."
+                  value={newLanguage.name}
+                  onChange={(e) => setNewLanguage({ ...newLanguage, name: e.target.value })}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      const clean = newLanguage.name.trim();
+                      if (!clean) return;
+                      const exists = (profile?.languages || []).some((l) => (l?.name || '').toLowerCase() === clean.toLowerCase());
+                      if (exists) return;
+                      setProfile({
+                        ...profile,
+                        languages: [...(profile.languages || []), { name: clean, proficiency: newLanguage.proficiency }],
+                        preferred_language: profile?.preferred_language || clean,
+                      });
+                      setNewLanguage({ name: '', proficiency: 'Fluent' });
+                    }
+                  }}
+                  className="flex-1 text-xs bg-gray-50 p-2.5 rounded-lg border border-gray-200 focus:bg-white focus:outline-none focus:border-[#05603a]"
+                />
+                <select
+                  value={newLanguage.proficiency}
+                  onChange={(e) => setNewLanguage({ ...newLanguage, proficiency: e.target.value })}
+                  className="sm:w-36 text-xs bg-gray-50 p-2.5 rounded-lg border border-gray-200 focus:bg-white focus:outline-none focus:border-[#05603a]"
+                >
+                  <option value="Native">Native</option>
+                  <option value="Fluent">Fluent</option>
+                  <option value="Professional">Professional</option>
+                  <option value="Intermediate">Intermediate</option>
+                  <option value="Basic">Basic</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const clean = newLanguage.name.trim();
+                    if (!clean) return;
+                    const exists = (profile?.languages || []).some((l) => (l?.name || '').toLowerCase() === clean.toLowerCase());
+                    if (exists) return;
+                    setProfile({
+                      ...profile,
+                      languages: [...(profile.languages || []), { name: clean, proficiency: newLanguage.proficiency }],
+                      preferred_language: profile?.preferred_language || clean,
+                    });
+                    setNewLanguage({ name: '', proficiency: 'Fluent' });
+                  }}
+                  className="inline-flex items-center justify-center gap-1 px-4 py-2.5 bg-[#05603a] hover:bg-[#034a27] text-white text-xs font-bold rounded-lg cursor-pointer shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add</span>
+                </button>
+              </div>
+
+              {/* Saved Language Pills */}
+              <div className="flex flex-wrap gap-2 pt-1">
+                {(profile?.languages || []).length === 0 ? (
+                  <p className="text-xs text-gray-400 italic">No languages added yet.</p>
+                ) : (
+                  (profile?.languages || []).map((lang, idx) => {
+                    const langName = typeof lang === 'string' ? lang : lang?.name;
+                    const prof = typeof lang === 'string' ? '' : lang?.proficiency;
+                    const isPreferred = profile?.preferred_language && profile.preferred_language.toLowerCase() === (langName || '').toLowerCase();
+                    return (
+                      <span
+                        key={`${langName}-${idx}`}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border ${
+                          isPreferred
+                            ? 'bg-[#05603a] text-white border-[#05603a]'
+                            : 'bg-emerald-50 text-[#05603a] border-emerald-200'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setProfile({ ...profile, preferred_language: langName })}
+                          title={isPreferred ? 'Primary preferred language' : 'Click to set as preferred language'}
+                          className="cursor-pointer"
+                        >
+                          <span>{langName}</span>
+                          {prof && <span className={`ml-1 font-normal ${isPreferred ? 'text-emerald-100' : 'text-emerald-700/80'}`}>• {prof}</span>}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const updated = profile.languages.filter((_, i) => i !== idx);
+                            setProfile({
+                              ...profile,
+                              languages: updated,
+                              preferred_language: isPreferred ? (updated[0]?.name || '') : profile.preferred_language,
+                            });
+                          }}
+                          className={`font-bold ml-1 cursor-pointer ${isPreferred ? 'text-emerald-100 hover:text-white' : 'text-emerald-700 hover:text-red-600'}`}
+                          title="Remove language"
+                        >
+                          ✕
+                        </button>
+                      </span>
+                    );
+                  })
+                )}
+              </div>
+            </div>
           </div>
         )}
 
@@ -1824,13 +2267,14 @@ export default function CareerProfilePage() {
                 <div>
                   <label className="block text-xs font-semibold text-gray-700 mb-1">Veteran Status</label>
                   <select
-                    value={profile?.eeo_disclosures?.veteran_status || 'I am not a protected veteran'}
+                    value={profile?.eeo_disclosures?.veteran_status || ''}
                     onChange={(e) => setProfile({
                       ...profile,
                       eeo_disclosures: { ...profile.eeo_disclosures, veteran_status: e.target.value }
                     })}
                     className="w-full text-xs bg-gray-50/70 p-2.5 rounded-lg border border-gray-200"
                   >
+                    <option value="">Select veteran status</option>
                     <option value="I am not a protected veteran">I am not a protected veteran</option>
                     <option value="I identify as a protected veteran">I identify as a protected veteran</option>
                     <option value="I choose not to disclose">I choose not to disclose</option>
@@ -1840,13 +2284,14 @@ export default function CareerProfilePage() {
                 <div>
                   <label className="block text-xs font-semibold text-gray-700 mb-1">Disability Status</label>
                   <select
-                    value={profile?.eeo_disclosures?.disability_status || 'No, I do not have a disability'}
+                    value={profile?.eeo_disclosures?.disability_status || ''}
                     onChange={(e) => setProfile({
                       ...profile,
                       eeo_disclosures: { ...profile.eeo_disclosures, disability_status: e.target.value }
                     })}
                     className="w-full text-xs bg-gray-50/70 p-2.5 rounded-lg border border-gray-200"
                   >
+                    <option value="">Select disability status</option>
                     <option value="No, I do not have a disability">No, I do not have a disability</option>
                     <option value="Yes, I have a disability">Yes, I have a disability</option>
                     <option value="I choose not to answer">I choose not to answer</option>
@@ -1856,13 +2301,14 @@ export default function CareerProfilePage() {
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-semibold text-gray-700 mb-1">Ethnicity / Race</label>
                   <select
-                    value={profile?.eeo_disclosures?.ethnicity || 'Asian'}
+                    value={profile?.eeo_disclosures?.ethnicity || ''}
                     onChange={(e) => setProfile({
                       ...profile,
                       eeo_disclosures: { ...profile.eeo_disclosures, ethnicity: e.target.value }
                     })}
                     className="w-full text-xs bg-gray-50/70 p-2.5 rounded-lg border border-gray-200"
                   >
+                    <option value="">Select ethnicity / race</option>
                     <option value="Asian">Asian (including Indian subcontinent)</option>
                     <option value="White">White</option>
                     <option value="Black or African American">Black or African American</option>
@@ -1889,13 +2335,14 @@ export default function CareerProfilePage() {
                 <div>
                   <label className="block text-xs font-semibold text-gray-700 mb-1">Workflow Mode</label>
                   <select
-                    value={profile?.automation_policy?.application_mode || 'APPROVAL_MODE'}
+                    value={profile?.automation_policy?.application_mode || ''}
                     onChange={(e) => setProfile({
                       ...profile,
                       automation_policy: { ...profile.automation_policy, application_mode: e.target.value }
                     })}
                     className="w-full text-xs bg-gray-50/70 p-2.5 rounded-lg border border-gray-200"
                   >
+                    <option value="">Select workflow mode</option>
                     <option value="APPROVAL_MODE">Manual Approval Mode (Pause for review)</option>
                     <option value="AUTOMATIC_MODE">Automatic Mode (Submit automatically)</option>
                   </select>
@@ -1904,13 +2351,14 @@ export default function CareerProfilePage() {
                 <div>
                   <label className="block text-xs font-semibold text-gray-700 mb-1">Salary Disclosure Policy</label>
                   <select
-                    value={profile?.automation_policy?.salary_policy || 'ASK_USER'}
+                    value={profile?.automation_policy?.salary_policy || ''}
                     onChange={(e) => setProfile({
                       ...profile,
                       automation_policy: { ...profile.automation_policy, salary_policy: e.target.value }
                     })}
                     className="w-full text-xs bg-gray-50/70 p-2.5 rounded-lg border border-gray-200"
                   >
+                    <option value="">Select salary policy</option>
                     <option value="ASK_USER">Ask User (Never disclose automatically)</option>
                     <option value="ALLOW">Allow (Use expected CTC from profile)</option>
                     <option value="BLOCK">Block (Leave blank / Negotiable)</option>

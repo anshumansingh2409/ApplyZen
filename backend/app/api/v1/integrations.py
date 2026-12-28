@@ -12,7 +12,7 @@ from app.auth.dependencies import get_current_user
 from app.database.mongodb import get_database
 from app.services.gmail_service import gmail_service
 from app.services.outlook_service import outlook_service
-from app.services.inbox_state import eval_conn_health, invalidate_user_opportunity_cache
+from app.services.inbox_state import eval_conn_health, invalidate_user_opportunity_cache, ensure_compass_email_view
 from app.core.logging import logger
 
 router = APIRouter(prefix="/integrations", tags=["Integrations"])
@@ -102,6 +102,7 @@ async def connect_google_inbox(
             sync_res = {"success": True, "synced_count": 0, "updated_count": 0, "message": "Connected! Scanning last 30 days in background."}
 
         await invalidate_user_opportunity_cache(user_id, [result.get("previous_email"), result.get("account_email")])
+        await ensure_compass_email_view(user_id, result.get("account_email"))
         result["sync"] = sync_res
         result["synced_count"] = synced_count
         result["updated_count"] = updated_count
@@ -149,6 +150,7 @@ async def connect_microsoft_inbox(
             raise HTTPException(status_code=400, detail="access_token or code is required.")
         
         # Immediate auto-sync upon connection
+        await ensure_compass_email_view(user_id, result.get("account_email"))
         sync_res = await outlook_service.sync_emails(user_id=user_id, max_results=30)
         result["sync"] = sync_res
         result["synced_count"] = sync_res.get("synced_count", 0)
@@ -195,6 +197,7 @@ async def connect_gmail_app_password(
             sync_res = {"success": True, "synced_count": 0, "updated_count": 0, "message": "Connected! Scanning last 30 days in background."}
 
         await invalidate_user_opportunity_cache(user_id, [conn_res.get("previous_email"), conn_res.get("account_email")])
+        await ensure_compass_email_view(user_id, conn_res.get("account_email"))
         conn_res["sync"] = sync_res
         conn_res["synced_count"] = synced_count
         conn_res["updated_count"] = updated_count
@@ -236,6 +239,7 @@ async def connect_outlook_app_password(
             email_address=payload.email,
             app_password=payload.app_password
         )
+        await ensure_compass_email_view(user_id, conn_res.get("account_email"))
         sync_res = await outlook_service.sync_emails(user_id=user_id, max_results=30)
         conn_res["sync"] = sync_res
         conn_res["synced_count"] = sync_res.get("synced_count", 0)

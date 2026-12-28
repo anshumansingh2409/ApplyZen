@@ -14,6 +14,30 @@ import {
 } from 'lucide-react';
 import api from '../../services/api';
 
+const splitFullName = (rawFull = '') => {
+  const cleaned = String(rawFull || '').trim().replace(/\s+/g, ' ');
+  if (!cleaned) return { first: '', last: '', full: '' };
+  const parts = cleaned.split(' ');
+  if (parts.length === 1) return { first: parts[0], last: '', full: parts[0] };
+  return {
+    first: parts.slice(0, -1).join(' '),
+    last: parts[parts.length - 1],
+    full: cleaned,
+  };
+};
+
+const isDescriptiveQuestion = (field) => {
+  if (!field) return false;
+  if (field.field_type === 'textarea' || field.source === 'ai_generated' || field.source === 'ai_fallback') return true;
+  const label = (field.field_label || field.field_name || '').toLowerCase();
+  return [
+    'reason for registering', 'reason to register', 'why are you registering',
+    'why do you want', 'why you want', 'why are you interested', 'why should we',
+    'motivation', 'statement of purpose', 'cover letter', 'expectations',
+    'tell us about yourself', 'purpose of registering'
+  ].some((k) => label.includes(k));
+};
+
 const resolveFallbackProfileValue = (field, userProfile) => {
   if (!field) return '';
   if (field.value !== undefined && field.value !== null && String(field.value).trim() !== '') {
@@ -23,31 +47,54 @@ const resolveFallbackProfileValue = (field, userProfile) => {
 
   const label = (field.field_label || field.field_name || '').toLowerCase();
   const edu = userProfile.education?.[0] || {};
-  if (label.includes('referral') || label.includes('refferal') || label.includes('class representative') || label.includes('cr (class')) {
+  const split = splitFullName(
+    userProfile.full_name || `${userProfile.first_name || ''} ${userProfile.last_name || ''}`.trim()
+  );
+  const firstName = (userProfile.first_name || '').trim() || split.first;
+  const lastName = (userProfile.last_name || '').trim() || split.last;
+  const fullName = [firstName, lastName].filter(Boolean).join(' ').trim() || split.full;
+
+  if (label.includes('referral') || label.includes('refferal') || label.includes('class representative') || label.includes('cr (class') || label.includes('hod') || label.includes('tpo name')) {
     return '';
   }
-  if (label.includes('whatsapp') || label.includes('whats app') || label.includes('mobile') || label.includes('phone') || label.includes('contact')) {
+  if (label.includes('first name') || label.includes('first_name') || label.includes('given name') || label.includes('fname')) {
+    return firstName;
+  }
+  if (label.includes('last name') || label.includes('last_name') || label.includes('surname') || label.includes('family name') || label.includes('lname')) {
+    return lastName;
+  }
+  if (label.includes('whatsapp') || label.includes('whats app') || label.includes('wa number') || label.includes('mobile') || label.includes('phone') || label.includes('contact')) {
     return userProfile.phone || '';
+  }
+  if (
+    label.includes('college mail') || label.includes('college e-mail') || label.includes('college email') ||
+    label.includes('student college') || label.includes('official mail') || label.includes('university mail') ||
+    label.includes('institute mail') || label.includes('institutional email')
+  ) {
+    return (userProfile.college_email || '').trim();
   }
   if (label.includes('mail') || label.includes('email')) {
     return userProfile.email || '';
   }
-  if (label === 'name' || label.includes('full name') || label.includes('candidate name')) {
-    return userProfile.full_name || `${userProfile.first_name || ''} ${userProfile.last_name || ''}`.trim();
+  if (label === 'name' || label.includes('full name') || label.includes('candidate name') || label.includes('applicant name') || label.includes('enter name')) {
+    return fullName;
+  }
+  if (label.includes('consent') || label.includes('have you read') || label.includes('read the desciption') || label.includes('read the description') || label.includes('do you agree') || label.includes('declaration')) {
+    return userProfile.consent_enabled ? 'Yes' : 'No';
   }
   if (label.includes('college') || label.includes('university') || label.includes('institute')) {
     return edu.institution || edu.board_or_university || '';
   }
-  if (label.includes('degree') || label.includes('course')) {
-    return edu.degree || '';
+  if (label.includes('degree') || label.includes('course') || label.includes('qualification')) {
+    return edu.degree_name || edu.degree || '';
   }
   if (label.includes('branch') || label.includes('department') || label.includes('major') || label.includes('stream')) {
     return edu.major || '';
   }
   if (label.includes('roll') || label.includes('student id')) {
-    return userProfile.roll_number || '';
+    return userProfile.roll_number || edu.roll_number || '';
   }
-  if (label.includes('batch') || label.includes('passing')) {
+  if (label.includes('batch') || label.includes('passing') || label.includes('graduation year')) {
     return String(edu.graduation_year || edu.end_year || '');
   }
   if (label.includes('cgpa') || label.includes('gpa')) {
@@ -76,6 +123,7 @@ export default function FormAutofillModal({
   const [allCopied, setAllCopied] = useState(false);
   const [inspecting, setInspecting] = useState(false);
   const [inspectError, setInspectError] = useState('');
+  const [generatingKey, setGeneratingKey] = useState(null);
 
   const [formFields, setFormFields] = useState([]);
   const [formTitle, setFormTitle] = useState('');
@@ -85,6 +133,12 @@ export default function FormAutofillModal({
   const oppId = opportunity?.id || opportunity?._id;
   const company = opportunity?.company || 'Hiring Organization';
   const role = opportunity?.role || 'Software Engineer';
+  const isSubmitted = Boolean(
+    opportunity?.is_submitted ||
+    ['SUBMITTED', 'APPLIED', 'UNDER_REVIEW', 'SHORTLISTED', 'ASSESSMENT', 'ADMIT_CARD', 'INTERVIEW', 'OFFER'].includes(
+      String(opportunity?.status || '').toUpperCase()
+    )
+  );
 
   const runLiveInspection = async (forceRescan = false) => {
     if (!oppId) return;
@@ -140,13 +194,40 @@ export default function FormAutofillModal({
     setPrefilledUrl(opportunity.prefilled_url || opportunity.google_form_url || opportunity.application_url || '');
     setInspectError('');
 
-    // Auto-inspect live link if form_source was not recorded yet or no fields are cached
-    const hasLink = Boolean(opportunity.google_form_url || opportunity.application_url);
-    if (hasLink && (!opportunity.form_source || existingFields.length === 0)) {
+    // Auto-inspect live link if form_source was not recorded, no fields are cached, or Typeform was previously missed as external_portal
+    const hasLink = Boolean(opportunity.google_form_url || opportunity.prefilled_url || opportunity.application_url);
+    const candidateLink = String(opportunity.prefilled_url || opportunity.google_form_url || opportunity.application_url || '').toLowerCase();
+    const needsTypeformRescan = candidateLink.includes('typeform.com/to/') && opportunity.form_source !== 'live_typeform';
+    if (hasLink && (!opportunity.form_source || existingFields.length === 0 || needsTypeformRescan)) {
       runLiveInspection(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, oppId]);
+
+  const handleGenerateAiAnswer = async (field) => {
+    if (!oppId || !field) return;
+    setGeneratingKey(field._key);
+    try {
+      const res = await api.post(`/opportunities/${oppId}/generate-answer`, {
+        question_label: field.field_label || field.field_name,
+        help_text: field.help_text || '',
+        max_chars: field.max_chars || null,
+      });
+      if (res.data?.answer) {
+        setFormFields((prev) =>
+          prev.map((f) =>
+            f._key === field._key
+              ? { ...f, value: res.data.answer, source: res.data.source || 'ai_generated', max_chars: res.data.max_chars ?? f.max_chars }
+              : f
+          )
+        );
+      }
+    } catch (err) {
+      console.error('AI answer generation failed:', err);
+    } finally {
+      setGeneratingKey(null);
+    }
+  };
 
   if (!isOpen || !opportunity) return null;
 
@@ -211,7 +292,7 @@ export default function FormAutofillModal({
     setTimeout(() => setScriptCopied(false), 2500);
   };
 
-  const isLiveScraped = formSource === 'live_google_form' || formSource === 'live_html_form';
+  const isLiveScraped = formSource === 'live_google_form' || formSource === 'live_html_form' || formSource === 'live_typeform';
   const isClosedForm = formSource === 'form_closed';
   const isDirectLink = formSource === 'external_link';
   const isAuthRestricted = formSource === 'auth_restricted';
@@ -317,6 +398,21 @@ export default function FormAutofillModal({
             </div>
           </div>
 
+          {isSubmitted && (
+            <div className="flex items-start gap-2.5 text-xs text-emerald-900 bg-emerald-50 p-3 rounded-xl border border-emerald-200">
+              <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <p className="font-bold">Application Submitted in ApplyZen ✓</p>
+                <p className="text-[11px] text-emerald-800 mt-0.5">
+                  Your reviewed details are saved below{opportunity.submitted_at ? ` (${new Date(opportunity.submitted_at).toLocaleString('en-IN')})` : ''}.
+                  {activeUrl && activeUrl.includes('docs.google.com/forms')
+                    ? ' Clicking "Open Form" opens your pre-filled Google Form link.'
+                    : ' External portals (like Typeform) do not persist third-party submissions automatically — verify your final click on the portal if needed.'}
+                </p>
+              </div>
+            </div>
+          )}
+
           {inspectError && (
             <div className="flex items-start gap-2 text-xs text-amber-800 bg-amber-50 p-2.5 rounded-lg border border-amber-200">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -372,29 +468,71 @@ export default function FormAutofillModal({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {formFields.map((f) => {
                   const hasValue = String(f.value || '').trim() !== '';
+                  const isLong = isDescriptiveQuestion(f);
+                  const charCount = String(f.value || '').length;
+                  const maxChars = f.max_chars || null;
+                  const overLimit = Boolean(maxChars && charCount > maxChars);
                   return (
                     <div
                       key={f._key}
-                      className={`group p-2.5 rounded-xl border transition-all flex items-center justify-between gap-2 ${
+                      className={`group p-2.5 rounded-xl border transition-all flex items-start justify-between gap-2 ${
+                        isLong ? 'sm:col-span-2' : ''
+                      } ${
                         hasValue
                           ? 'border-gray-200 bg-gray-50/50 hover:bg-emerald-50/40 hover:border-emerald-300'
                           : 'border-amber-200 bg-amber-50/30 hover:border-amber-300'
                       }`}
                     >
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1">
-                          <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wider truncate" title={f.field_label || f.field_name}>
-                            {f.field_label || f.field_name}
-                          </span>
-                          {f.required && <span className="text-red-500 text-[10px] font-bold">*</span>}
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-1 min-w-0">
+                            <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wider truncate" title={f.field_label || f.field_name}>
+                              {f.field_label || f.field_name}
+                            </span>
+                            {f.required && <span className="text-red-500 text-[10px] font-bold">*</span>}
+                            {f.source === 'resume_inferred' && (
+                              <span className="px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 text-[9px] font-bold uppercase">From Resume</span>
+                            )}
+                            {(f.source === 'ai_generated' || f.source === 'ai_fallback') && (
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[9px] font-bold uppercase">AI Generated</span>
+                            )}
+                          </div>
+                          {isLong && (
+                            <button
+                              type="button"
+                              onClick={() => handleGenerateAiAnswer(f)}
+                              disabled={generatingKey === f._key || !oppId}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 text-[10px] font-bold cursor-pointer disabled:opacity-50"
+                            >
+                              <Sparkles className={`w-3 h-3 ${generatingKey === f._key ? 'animate-spin' : ''}`} />
+                              <span>{generatingKey === f._key ? 'Generating...' : 'Generate AI'}</span>
+                            </button>
+                          )}
                         </div>
-                        <input
-                          type="text"
-                          value={f.value || ''}
-                          onChange={(e) => handleFieldValueChange(f._key, e.target.value)}
-                          placeholder={f.options?.length ? `Options: ${f.options.slice(0, 3).join(', ')}` : 'Optional / Enter value'}
-                          className="w-full bg-transparent text-xs font-semibold text-gray-900 mt-0.5 focus:outline-hidden placeholder:text-gray-400 placeholder:font-normal"
-                        />
+                        {isLong ? (
+                          <textarea
+                            rows={3}
+                            maxLength={maxChars || undefined}
+                            value={f.value || ''}
+                            onChange={(e) => handleFieldValueChange(f._key, e.target.value)}
+                            placeholder="Click 'Generate AI' or enter your answer manually"
+                            className="w-full bg-transparent text-xs font-semibold text-gray-900 mt-1 focus:outline-hidden placeholder:text-gray-400 placeholder:font-normal resize-y"
+                          />
+                        ) : (
+                          <input
+                            type="text"
+                            maxLength={maxChars || undefined}
+                            value={f.value || ''}
+                            onChange={(e) => handleFieldValueChange(f._key, e.target.value)}
+                            placeholder={f.options?.length ? `Empty — options: ${f.options.slice(0, 3).join(', ')}` : 'Empty — fill manually'}
+                            className="w-full bg-transparent text-xs font-semibold text-gray-900 mt-0.5 focus:outline-hidden placeholder:text-amber-700/70 placeholder:font-normal"
+                          />
+                        )}
+                        {(maxChars || isLong) && (
+                          <p className={`text-[10px] mt-0.5 tabular-nums ${overLimit ? 'text-red-600 font-bold' : 'text-gray-400'}`}>
+                            {charCount}{maxChars ? ` / ${maxChars}` : ''} chars
+                          </p>
+                        )}
                       </div>
                       <button
                         type="button"

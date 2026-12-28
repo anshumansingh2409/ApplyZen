@@ -270,7 +270,7 @@ export default function DashboardLayout() {
     return () => {
       isMounted = false;
     };
-  }, [isAuthenticated]);
+  }, [isAuthenticated, user?.id]);
 
   if (loading) {
     return (

@@ -437,8 +437,8 @@ class CareerOrchestratorAgent:
         from app.database.repositories.user_repository import user_repo
         real_user = await user_repo.get_by_id(user_id) or {}
         user_doc = {
-            "full_name": real_user.get("full_name") or career_profile.get("full_name") or "Anshuman Singh",
-            "email": real_user.get("email") or "anshumansingh2409@gmail.com"
+            "full_name": real_user.get("full_name") or career_profile.get("full_name") or "",
+            "email": real_user.get("email") or ""
         }
 
         target_form_url = opp_data.get("google_form_url") or opp_data.get("application_url")

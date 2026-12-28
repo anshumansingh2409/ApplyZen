@@ -46,14 +46,14 @@ class EligibilityAgent:
 
         # 3. Work Authorization Check
         req_auth = opportunity.get("work_authorization_required")
-        user_auth = career_profile.get("preferences", {}).get("work_authorization", "")
+        user_auth = (career_profile.get("preferences") or {}).get("work_authorization") or ""
         if req_auth and not user_auth:
             requires_review = True
             reasons.append("Work authorization check requires user review.")
 
         # 4. Critical Degree Check
         degree_reqs = opportunity.get("degree_requirements", [])
-        user_degree = primary_edu.get("degree", "").lower()
+        user_degree = (primary_edu.get("degree") or "").lower()
         if degree_reqs and user_degree:
             matches_any_degree = any(dr.lower() in user_degree or user_degree in dr.lower() for dr in degree_reqs)
             if not matches_any_degree:

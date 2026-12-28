@@ -44,8 +44,8 @@ class SkillItem(BaseModel):
 
 
 class LanguageItem(BaseModel):
-    name: str = "English"
-    proficiency: str = "Fluent"  # "Native", "Fluent", "Professional", "Intermediate", "Basic"
+    name: str = ""
+    proficiency: str = ""  # "Native", "Fluent", "Professional", "Intermediate", "Basic"
 
 
 class ProjectItem(BaseModel):
@@ -76,47 +76,48 @@ class CertificationItem(BaseModel):
 
 
 class WorkAuthorization(BaseModel):
-    authorized_in_target_country: bool = True
+    authorized_in_target_country: Optional[bool] = None
     requires_sponsorship: bool = False
-    visa_status: str = "Citizen / Permanent Resident"
-    notice_period_days: int = 15
+    visa_status: Optional[str] = None
+    notice_period_days: Optional[int] = None
     serving_notice: bool = False
     last_working_day: Optional[str] = None
     current_ctc: Optional[str] = None
     expected_ctc: Optional[str] = None
-    currency: str = "INR"
+    currency: Optional[str] = None
 
 
 class EEODisclosures(BaseModel):
-    gender: Optional[str] = "Prefer not to say"
-    veteran_status: Optional[str] = "I am not a protected veteran"
-    disability_status: Optional[str] = "No, I do not have a disability"
-    ethnicity: Optional[str] = "Decline to self-identify"
+    gender: Optional[str] = None
+    veteran_status: Optional[str] = None
+    disability_status: Optional[str] = None
+    ethnicity: Optional[str] = None
 
 
 class Preferences(BaseModel):
-    desired_roles: List[str] = ["Software Engineer", "Full Stack Developer"]
-    preferred_locations: List[str] = ["Remote", "Bangalore", "San Francisco"]
-    work_modes: List[str] = ["Remote", "Hybrid"]
-    will_relocate: bool = True
+    desired_roles: List[str] = []
+    preferred_locations: List[str] = []
+    work_modes: List[str] = []
+    will_relocate: Optional[bool] = None
     minimum_expected_salary: Optional[float] = None
-    work_authorization: str = "Authorized to work in country of application"
-    notice_period_days: int = 15
+    work_authorization: Optional[str] = None
+    notice_period_days: Optional[int] = None
 
 
 class AutomationPolicySchema(BaseModel):
-    application_mode: ApplicationMode = ApplicationMode.APPROVAL_MODE
-    salary_policy: FieldPolicy = FieldPolicy.ASK_USER
-    relocation_policy: FieldPolicy = FieldPolicy.ALLOW
-    legal_declaration_policy: FieldPolicy = FieldPolicy.ASK_USER
-    sensitive_info_policy: FieldPolicy = FieldPolicy.ASK_USER
-    unknown_info_policy: FieldPolicy = FieldPolicy.ASK_USER
-    auto_submit_deadline_buffer_hours: int = 6
+    application_mode: Optional[ApplicationMode] = None
+    salary_policy: Optional[FieldPolicy] = None
+    relocation_policy: Optional[FieldPolicy] = None
+    legal_declaration_policy: Optional[FieldPolicy] = None
+    sensitive_info_policy: Optional[FieldPolicy] = None
+    unknown_info_policy: Optional[FieldPolicy] = None
+    auto_submit_deadline_buffer_hours: Optional[int] = None
 
 
 class CareerProfileSchema(BaseModel):
     id: Optional[str] = None
     user_id: Optional[str] = None
+    email: Optional[str] = None
     full_name: Optional[str] = None
     first_name: Optional[str] = None
     last_name: Optional[str] = None
@@ -125,29 +126,35 @@ class CareerProfileSchema(BaseModel):
     alt_phone: Optional[str] = None
     dob: Optional[str] = None
     gender: Optional[str] = None
-    nationality: Optional[str] = "Indian"
+    nationality: Optional[str] = None
     roll_number: Optional[str] = None
     tenth_percentage: Optional[float] = None
     twelfth_percentage: Optional[float] = None
     
     # Contact & Identity
     avatar_url: Optional[str] = None
-    phone_country_code: Optional[str] = "+91"
-    alt_phone_country_code: Optional[str] = "+91"
+    college_email: Optional[str] = None
+    consent_enabled: bool = False
+    preferred_domain: Optional[str] = None
+    preferred_language: Optional[str] = None
+    referral_name: Optional[str] = None
+    referral_code: Optional[str] = None
+    phone_country_code: Optional[str] = None
+    alt_phone_country_code: Optional[str] = None
     
     # Address details
     street_address: Optional[str] = None
     city: Optional[str] = None
     state: Optional[str] = None
     postal_code: Optional[str] = None
-    country: Optional[str] = "India"
+    country: Optional[str] = None
     
-    same_as_permanent: bool = True
+    same_as_permanent: bool = False
     permanent_street_address: Optional[str] = None
     permanent_city: Optional[str] = None
     permanent_state: Optional[str] = None
     permanent_postal_code: Optional[str] = None
-    permanent_country: Optional[str] = "India"
+    permanent_country: Optional[str] = None
     permanent_address: Optional[str] = None
     
     # Online presence

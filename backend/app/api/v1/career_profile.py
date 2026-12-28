@@ -8,6 +8,7 @@ from app.cache.redis import redis_manager
 from app.database.repositories.career_profile_repository import career_profile_repo
 from app.database.repositories.user_repository import user_repo
 from app.schemas.career_profile import CareerProfileSchema
+from app.services.form_ai_helper import split_full_name
 
 router = APIRouter(prefix="/career-profile", tags=["Career Profile"])
 
@@ -17,19 +18,33 @@ PROFILE_CACHE_TTL = 120
 @router.get("", response_model=CareerProfileSchema)
 async def get_profile(current_user: dict = Depends(get_current_user)):
     user_id = current_user["_id"]
+    user_email = (current_user.get("email") or "").lower().strip()
     cache_key = f"profile:user:{user_id}"
     cached = await redis_manager.get_json(cache_key)
     if cached:
+        cached["email"] = user_email
+        if cached.get("full_name") or cached.get("first_name") or cached.get("last_name"):
+            fn, ln, full = split_full_name(cached.get("full_name"), cached.get("first_name"), cached.get("last_name"))
+            if full:
+                cached["full_name"] = full
+            if fn and not cached.get("first_name"):
+                cached["first_name"] = fn
+            if ln and not cached.get("last_name"):
+                cached["last_name"] = ln
         return cached
 
     profile = await career_profile_repo.get_by_user_id(user_id)
     if not profile:
         profile = {"user_id": user_id}
-    # Fallback avatar/name from user account so profile always shows saved image
-    if not profile.get("avatar_url") and current_user.get("avatar_url"):
-        profile["avatar_url"] = current_user["avatar_url"]
-    if not profile.get("full_name") and current_user.get("full_name"):
-        profile["full_name"] = current_user["full_name"]
+    profile["email"] = user_email
+    if profile.get("full_name") or profile.get("first_name") or profile.get("last_name"):
+        fn, ln, full = split_full_name(profile.get("full_name"), profile.get("first_name"), profile.get("last_name"))
+        if full:
+            profile["full_name"] = full
+        if fn and not profile.get("first_name"):
+            profile["first_name"] = fn
+        if ln and not profile.get("last_name"):
+            profile["last_name"] = ln
     await redis_manager.set_json(cache_key, profile, ex=PROFILE_CACHE_TTL)
     return profile
 
@@ -38,6 +53,20 @@ async def get_profile(current_user: dict = Depends(get_current_user)):
 async def update_profile(payload: CareerProfileSchema, current_user: dict = Depends(get_current_user)):
     user_id = current_user["_id"]
     data = payload.model_dump(exclude_unset=True)
+
+    # Smart name normalization: surname -> last_name, everything before it -> first_name
+    if any(k in data for k in ("full_name", "first_name", "last_name")):
+        fn, ln, full = split_full_name(
+            full_name=data.get("full_name"),
+            first_name=data.get("first_name"),
+            last_name=data.get("last_name"),
+        )
+        if full:
+            data["full_name"] = full
+        if "first_name" in data or fn:
+            data["first_name"] = fn
+        if "last_name" in data or ln:
+            data["last_name"] = ln
 
     # Only sync user fields that actually changed, using a single write-only update_one in parallel
     user_patch = {}
@@ -83,7 +112,7 @@ async def update_submission_mode(
     user_id = current_user["_id"]
     mode = payload.get("mode", "APPROVAL_MODE")
     profile = await career_profile_repo.get_by_user_id(user_id) or {}
-    automation_policy = profile.get("automation_policy", {})
+    automation_policy = dict(profile.get("automation_policy") or {})
     automation_policy["application_mode"] = mode
     if "buffer_minutes" in payload:
         automation_policy["auto_submit_deadline_buffer_hours"] = payload["buffer_minutes"] / 60.0

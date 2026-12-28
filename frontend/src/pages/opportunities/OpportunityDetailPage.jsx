@@ -17,7 +17,6 @@ import {
   FileCheck,
   MapPin,
   Mail,
-  ShieldCheck,
   Briefcase,
   CheckCircle2,
 } from 'lucide-react';
@@ -25,6 +24,7 @@ import { opportunityService } from '../../services/opportunity.service';
 import { applicationService } from '../../services/application.service';
 import api from '../../services/api';
 import JdPdfModal from '../../components/opportunities/JdPdfModal';
+import EligibilityCriteriaSection from '../../components/opportunities/EligibilityCriteriaSection';
 import CareerGroundTruthAutofill from '../../components/opportunities/CareerGroundTruthAutofill';
 import FormAutofillModal from '../../components/opportunities/FormAutofillModal';
 import {
@@ -473,12 +473,22 @@ export default function OpportunityDetailPage() {
                 <button
                   type="button"
                   onClick={() => {
-                    window.open(formUrl, '_blank', 'noopener,noreferrer');
+                    if (!['SUBMITTED', 'APPLIED', 'UNDER_REVIEW', 'SHORTLISTED', 'ASSESSMENT', 'ADMIT_CARD', 'INTERVIEW', 'OFFER'].includes(effectiveStatus)) {
+                      window.open(formUrl, '_blank', 'noopener,noreferrer');
+                    }
                     setShowAutofillModal(true);
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-[#05603a] border border-emerald-200 text-xs font-semibold transition-colors cursor-pointer"
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+                    ['SUBMITTED', 'APPLIED', 'UNDER_REVIEW', 'SHORTLISTED', 'ASSESSMENT', 'ADMIT_CARD', 'INTERVIEW', 'OFFER'].includes(effectiveStatus)
+                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700'
+                      : 'bg-emerald-50 hover:bg-emerald-100 text-[#05603a] border-emerald-200'
+                  }`}
                 >
-                  <span>Open Form</span>
+                  <span>
+                    {['SUBMITTED', 'APPLIED', 'UNDER_REVIEW', 'SHORTLISTED', 'ASSESSMENT', 'ADMIT_CARD', 'INTERVIEW', 'OFFER'].includes(effectiveStatus)
+                      ? 'Submitted ✓ • View Form'
+                      : 'Open Form'}
+                  </span>
                   <ExternalLink className="w-3.5 h-3.5" />
                 </button>
               )}
@@ -784,38 +794,7 @@ export default function OpportunityDetailPage() {
 
           {/* TAB: ELIGIBILITY CRITERIA */}
           {activeTab === 'eligibility' && (
-            <div className="space-y-4">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-5 h-5 text-emerald-600" />
-                <h3 className="text-sm sm:text-base font-bold text-gray-900">
-                  {opportunity.eligibility_status || 'REVIEW_REQUIRED'}
-                </h3>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-100">
-                  <span className="text-gray-400 font-semibold uppercase text-[10px] block">Minimum CGPA</span>
-                  <p className="font-bold text-gray-900 mt-0.5">{opportunity.cgpa_required ?? 'Not specified in email'}</p>
-                </div>
-                <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-100">
-                  <span className="text-gray-400 font-semibold uppercase text-[10px] block">Graduation Batch</span>
-                  <p className="font-bold text-gray-900 mt-0.5">{opportunity.graduation_year_required ?? 'Not specified in email'}</p>
-                </div>
-              </div>
-
-              {opportunity.eligibility_reasons?.length > 0 ? (
-                <ul className="space-y-2 text-xs sm:text-sm text-gray-700 pt-2">
-                  {opportunity.eligibility_reasons.map((reason, idx) => (
-                    <li key={idx} className="flex items-start gap-2">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                      <span>{reason}</span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-xs text-gray-500">No explicit eligibility restrictions were extracted from the email.</p>
-              )}
-            </div>
+            <EligibilityCriteriaSection opportunity={opportunity} userProfile={userProfile} />
           )}
 
           {/* TAB: DOCUMENTS AND FORM */}

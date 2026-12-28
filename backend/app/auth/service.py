@@ -23,6 +23,25 @@ from app.core.logging import logger
 
 
 class AuthService:
+    @staticmethod
+    def _build_empty_career_profile(user_id: str) -> dict:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        return {
+            "_id": str(uuid.uuid4()),
+            "user_id": user_id,
+            "is_fresher": False,
+            "consent_enabled": False,
+            "same_as_permanent": False,
+            "education": [],
+            "skills": [],
+            "languages": [],
+            "projects": [],
+            "experience": [],
+            "certifications": [],
+            "created_at": now_iso,
+            "updated_at": now_iso,
+        }
+
     async def signup(self, data: UserSignUp) -> dict:
         clean_email = data.email.lower().strip()
         existing = await user_repo.get_by_email(clean_email)
@@ -100,56 +119,9 @@ class AuthService:
         }
         await user_repo.create(new_user)
 
-        # Seed initial default Career Profile
-        default_profile = {
-            "_id": str(uuid.uuid4()),
-            "user_id": user_id,
-            "full_name": data.full_name.strip(),
-            "bio": f"Hi, I'm {data.full_name}. Passionate engineer looking for impactful career opportunities.",
-            "education": [
-                {
-                    "institution": "",
-                    "degree": "Undergraduate",
-                    "major": "",
-                    "graduation_year": None,
-                    "cgpa": None
-                }
-            ],
-            "skills": [
-                {"name": "Python", "category": "Technical", "level": "Advanced"},
-                {"name": "React", "category": "Technical", "level": "Advanced"},
-                {"name": "JavaScript", "category": "Technical", "level": "Advanced"},
-                {"name": "FastAPI", "category": "Technical", "level": "Advanced"},
-                {"name": "MongoDB", "category": "Technical", "level": "Intermediate"}
-            ],
-            "projects": [
-                {
-                    "title": "ApplyZen Career Copilot",
-                    "description": "AI-powered automated job application pipeline with verification and resume matching.",
-                    "technologies": ["React", "FastAPI", "MongoDB"]
-                }
-            ],
-            "experience": [],
-            "preferences": {
-                "desired_roles": ["Software Engineer", "Full Stack Developer", "Backend Engineer"],
-                "preferred_locations": ["Remote", "Bengaluru", "San Francisco"],
-                "will_relocate": True,
-                "work_authorization": "Authorized to work without sponsorship",
-                "notice_period_days": 15
-            },
-            "automation_policy": {
-                "application_mode": "APPROVAL_MODE",
-                "salary_policy": "ASK_USER",
-                "relocation_policy": "ALLOW",
-                "legal_declaration_policy": "ASK_USER",
-                "sensitive_info_policy": "ASK_USER",
-                "unknown_info_policy": "ASK_USER",
-                "auto_submit_deadline_buffer_hours": 6
-            },
-            "created_at": datetime.now(timezone.utc).isoformat(),
-            "updated_at": datetime.now(timezone.utc).isoformat()
-        }
-        await career_profile_repo.create(default_profile)
+        # Initialize an empty Career Profile so new users start with no pre-filled details
+        empty_profile = self._build_empty_career_profile(user_id)
+        await career_profile_repo.create(empty_profile)
 
         # Send real verification email with OTP and link
         if not is_verified:
@@ -466,56 +438,9 @@ class AuthService:
             await user_repo.create(new_user)
             user = new_user
 
-            # Seed initial default Career Profile
-            default_profile = {
-                "_id": str(uuid.uuid4()),
-                "user_id": user_id,
-                "full_name": user["full_name"],
-                "headline": "Software Engineer & Builder",
-                "bio": f"Hi, I'm {full_name}. Software professional leveraging ApplyZen autonomous automation.",
-                "education": [
-                    {
-                        "institution": "",
-                        "degree": "Undergraduate",
-                        "major": "",
-                        "graduation_year": None,
-                        "cgpa": None
-                    }
-                ],
-                "skills": [
-                    {"name": "Python", "category": "Technical", "level": "Advanced"},
-                    {"name": "React", "category": "Technical", "level": "Advanced"},
-                    {"name": "FastAPI", "category": "Technical", "level": "Advanced"},
-                    {"name": "MongoDB", "category": "Technical", "level": "Intermediate"}
-                ],
-                "projects": [
-                    {
-                        "title": "ApplyZen Career Copilot",
-                        "description": "AI-powered automated job application pipeline with verification and resume matching.",
-                        "technologies": ["React", "FastAPI", "MongoDB"]
-                    }
-                ],
-                "experience": [],
-                "preferences": {
-                    "desired_roles": ["Software Engineer", "Full Stack Developer"],
-                    "preferred_locations": ["Remote", "Bengaluru"],
-                    "will_relocate": True,
-                    "work_authorization": "Authorized to work without sponsorship",
-                    "notice_period_days": 15
-                },
-                "automation_policy": {
-                    "application_mode": "APPROVAL_MODE",
-                    "salary_policy": "ASK_USER",
-                    "relocation_policy": "ALLOW",
-                    "legal_declaration_policy": "ASK_USER",
-                    "sensitive_info_policy": "ASK_USER",
-                    "unknown_info_policy": "ASK_USER",
-                    "auto_submit_deadline_buffer_hours": 6
-                },
-                "created_at": datetime.now(timezone.utc).isoformat(),
-                "updated_at": datetime.now(timezone.utc).isoformat()
-            }
-            await career_profile_repo.create(default_profile)
+            # Initialize an empty Career Profile so new OAuth users start with no pre-filled details
+            empty_profile = self._build_empty_career_profile(user_id)
+            await career_profile_repo.create(empty_profile)
         else:
             # If account existed from previous manual registration, Google validates and verifies it
             if user.get("is_verified") is False:
@@ -672,56 +597,9 @@ class AuthService:
             await user_repo.create(new_user)
             user = new_user
 
-            # Seed initial default Career Profile
-            default_profile = {
-                "_id": str(uuid.uuid4()),
-                "user_id": user_id,
-                "full_name": user["full_name"],
-                "headline": "Software Engineer & Builder",
-                "bio": f"Hi, I'm {full_name}. Software professional leveraging ApplyZen autonomous automation.",
-                "education": [
-                    {
-                        "institution": "",
-                        "degree": "Undergraduate",
-                        "major": "",
-                        "graduation_year": None,
-                        "cgpa": None
-                    }
-                ],
-                "skills": [
-                    {"name": "Python", "category": "Technical", "level": "Advanced"},
-                    {"name": "React", "category": "Technical", "level": "Advanced"},
-                    {"name": "FastAPI", "category": "Technical", "level": "Advanced"},
-                    {"name": "MongoDB", "category": "Technical", "level": "Intermediate"}
-                ],
-                "projects": [
-                    {
-                        "title": "ApplyZen Career Copilot",
-                        "description": "AI-powered automated job application pipeline with verification and resume matching.",
-                        "technologies": ["React", "FastAPI", "MongoDB"]
-                    }
-                ],
-                "experience": [],
-                "preferences": {
-                    "desired_roles": ["Software Engineer", "Full Stack Developer"],
-                    "preferred_locations": ["Remote", "Bengaluru"],
-                    "will_relocate": True,
-                    "work_authorization": "Authorized to work without sponsorship",
-                    "notice_period_days": 15
-                },
-                "automation_policy": {
-                    "application_mode": "APPROVAL_MODE",
-                    "salary_policy": "ASK_USER",
-                    "relocation_policy": "ALLOW",
-                    "legal_declaration_policy": "ASK_USER",
-                    "sensitive_info_policy": "ASK_USER",
-                    "unknown_info_policy": "ASK_USER",
-                    "auto_submit_deadline_buffer_hours": 6
-                },
-                "created_at": datetime.now(timezone.utc).isoformat(),
-                "updated_at": datetime.now(timezone.utc).isoformat()
-            }
-            await career_profile_repo.create(default_profile)
+            # Initialize an empty Career Profile so new OAuth users start with no pre-filled details
+            empty_profile = self._build_empty_career_profile(user_id)
+            await career_profile_repo.create(empty_profile)
         else:
             if user.get("is_verified") is False:
                 await user_repo.update(user["_id"], {

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Check, Copy, ExternalLink, ShieldCheck, User, Mail, Phone, GraduationCap, Award, MapPin, FileText, Sparkles } from 'lucide-react';
 import api from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
 
 const Linkedin = (props) => (
   <svg viewBox="0 0 24 24" width="24" height="24" stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round" {...props}>
@@ -17,6 +18,7 @@ const Github = (props) => (
 );
 
 export default function CareerGroundTruthAutofill({ formUrl, opportunity }) {
+  const { user } = useAuth();
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
   const [copiedKey, setCopiedKey] = useState(null);
@@ -34,27 +36,43 @@ export default function CareerGroundTruthAutofill({ formUrl, opportunity }) {
       }
     };
     fetchProfile();
-  }, []);
+  }, [user?.id, user?.email]);
 
   const edu = profile?.education?.[0] || {};
-  const fullName = profile?.full_name || profile?.legal_name || 'Anshuman Singh';
-  const email = profile?.email || 'anshumansingh2409@gmail.com';
-  const phone = profile?.phone || '+91 9876543210';
+  const rawFull = profile?.full_name || profile?.legal_name || [profile?.first_name, profile?.last_name].filter(Boolean).join(' ').trim() || '';
+  const nameParts = rawFull.trim().split(/\s+/).filter(Boolean);
+  const firstName = (profile?.first_name || '').trim() || (nameParts.length > 1 ? nameParts.slice(0, -1).join(' ') : nameParts[0] || '');
+  const lastName = (profile?.last_name || '').trim() || (nameParts.length > 1 ? nameParts[nameParts.length - 1] : '');
+  const fullName = [firstName, lastName].filter(Boolean).join(' ').trim() || rawFull;
+  const email = user?.email || profile?.email || '';
+  const collegeEmail = profile?.college_email || '';
+  const phone = profile?.phone || '';
+  const consentLabel = profile?.consent_enabled ? 'Yes' : 'No';
+  const isSubmitted = Boolean(
+    opportunity?.is_submitted ||
+    ['SUBMITTED', 'APPLIED', 'UNDER_REVIEW', 'SHORTLISTED', 'ASSESSMENT', 'ADMIT_CARD', 'INTERVIEW', 'OFFER'].includes(
+      String(opportunity?.status || '').toUpperCase()
+    )
+  );
   const college = edu.institution || edu.board_or_university || '';
-  const degree = edu.degree || 'B.Tech (Undergraduate)';
-  const major = edu.major || 'Computer Science & Engineering';
-  const gradYear = edu.graduation_year || edu.end_year || '2027';
-  const cgpa = edu.cgpa ? `${edu.cgpa} CGPA` : '8.85 CGPA';
-  const backlogs = String(edu.active_backlogs ?? 0);
-  const location = profile?.city && profile?.state ? `${profile.city}, ${profile.state}` : 'Gr. Noida, Uttar Pradesh';
-  const linkedin = profile?.linkedin_url || 'https://linkedin.com/in/anshuman-singh';
-  const github = profile?.github_url || 'https://github.com/anshumans24';
-  const resumeName = opportunity?.selected_resume_name || 'Anshuman_Singh_Resume.pdf';
+  const degree = edu.degree_name || edu.degree || '';
+  const major = edu.major || '';
+  const gradYear = edu.graduation_year || edu.end_year || '';
+  const cgpa = edu.cgpa !== null && edu.cgpa !== undefined ? `${edu.cgpa} CGPA` : '';
+  const backlogs = edu.active_backlogs !== null && edu.active_backlogs !== undefined ? String(edu.active_backlogs) : '';
+  const location = [profile?.city, profile?.state].filter(Boolean).join(', ');
+  const linkedin = profile?.linkedin_url || '';
+  const github = profile?.github_url || '';
+  const resumeName = opportunity?.selected_resume_name || '';
 
   const baseFields = [
     { label: 'Full Name', value: fullName, icon: User },
+    { label: 'First Name', value: firstName, icon: User },
+    { label: 'Last Name', value: lastName, icon: User },
     { label: 'Email Address', value: email, icon: Mail },
-    { label: 'Mobile Number', value: phone, icon: Phone },
+    { label: 'College Email', value: collegeEmail, icon: Mail },
+    { label: 'Contact / WhatsApp No.', value: phone, icon: Phone },
+    { label: 'Consent', value: consentLabel, icon: ShieldCheck },
     { label: 'College / Institute', value: college, icon: GraduationCap },
     { label: 'Degree & Program', value: degree, icon: Award },
     { label: 'Major / Branch', value: major, icon: GraduationCap },
@@ -73,28 +91,31 @@ export default function CareerGroundTruthAutofill({ formUrl, opportunity }) {
         const key = (f.field_label || f.field_name || '').toLowerCase();
         let Icon = User;
         if (key.includes('mail')) Icon = Mail;
-        else if (key.includes('phone') || key.includes('mobile') || key.includes('whatsapp')) Icon = Phone;
+        else if (key.includes('phone') || key.includes('mobile') || key.includes('whatsapp') || key.includes('contact')) Icon = Phone;
         else if (key.includes('college') || key.includes('university') || key.includes('institute')) Icon = GraduationCap;
         else if (key.includes('degree') || key.includes('cgpa') || key.includes('score') || key.includes('batch') || key.includes('year')) Icon = Award;
         else if (key.includes('location') || key.includes('state') || key.includes('city')) Icon = MapPin;
         else if (key.includes('linkedin')) Icon = Linkedin;
         else if (key.includes('github') || key.includes('code')) Icon = Github;
+        else if (key.includes('consent') || key.includes('agree') || key.includes('read')) Icon = ShieldCheck;
+        else if (key.includes('reason') || key.includes('why')) Icon = Sparkles;
         return {
           label: f.field_label || f.field_name,
-          value: f.value || 'None',
+          value: f.value !== undefined && f.value !== null ? String(f.value) : '',
           icon: Icon
         };
       })
     : baseFields;
 
   const handleCopySingle = (label, val) => {
+    if (!val) return;
     navigator.clipboard.writeText(val);
     setCopiedKey(label);
     setTimeout(() => setCopiedKey(null), 2000);
   };
 
   const handleCopyAll = () => {
-    const formatted = fields.map((f) => `${f.label}: ${f.value}`).join('\n');
+    const formatted = fields.filter((f) => f.value && f.value.trim() !== '').map((f) => `${f.label}: ${f.value}`).join('\n');
     navigator.clipboard.writeText(formatted);
     setAllCopied(true);
     setTimeout(() => setAllCopied(false), 2500);
@@ -109,12 +130,19 @@ export default function CareerGroundTruthAutofill({ formUrl, opportunity }) {
             📝
           </div>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <h3 className="text-sm sm:text-base font-bold text-gray-900">Career Profile • Form Auto-Fill</h3>
-              <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold uppercase tracking-wider flex items-center gap-1">
-                <ShieldCheck className="w-3 h-3 text-emerald-600" />
-                <span>Verified Career Profile</span>
-              </span>
+              {isSubmitted ? (
+                <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold uppercase tracking-wider flex items-center gap-1">
+                  <ShieldCheck className="w-3 h-3" />
+                  <span>Submitted</span>
+                </span>
+              ) : (
+                <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold uppercase tracking-wider flex items-center gap-1">
+                  <ShieldCheck className="w-3 h-3 text-emerald-600" />
+                  <span>Verified Career Profile</span>
+                </span>
+              )}
             </div>
             <p className="text-xs text-gray-500 mt-0.5">
               Verified fields from your Career Profile ready for instant Google Form registration.
@@ -139,9 +167,9 @@ export default function CareerGroundTruthAutofill({ formUrl, opportunity }) {
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold transition-colors cursor-pointer shadow-xs"
-              title="Opens Google Form with Career Ground Truth pre-filled"
+              title={isSubmitted ? 'View submitted application link' : 'Opens form with Career Ground Truth pre-filled'}
             >
-              <span>{opportunity?.prefilled_url ? 'Open Pre-filled Form' : 'Open Google Form'}</span>
+              <span>{isSubmitted ? 'Submitted ✓ • Open Form' : opportunity?.prefilled_url ? 'Open Pre-filled Form' : 'Open Form'}</span>
               <ExternalLink className="w-3.5 h-3.5" />
             </a>
           )}
@@ -153,10 +181,15 @@ export default function CareerGroundTruthAutofill({ formUrl, opportunity }) {
         {fields.map((f, idx) => {
           const Icon = f.icon;
           const isCopied = copiedKey === f.label;
+          const isEmpty = !f.value || f.value.trim() === '';
           return (
             <div
               key={idx}
-              className="p-3 bg-gray-50/80 hover:bg-purple-50/40 rounded-xl border border-gray-200/80 transition-all flex items-center justify-between gap-2 group"
+              className={`p-3 rounded-xl border transition-all flex items-center justify-between gap-2 group ${
+                isEmpty
+                  ? 'bg-amber-50/40 border-amber-200/80'
+                  : 'bg-gray-50/80 hover:bg-purple-50/40 border-gray-200/80'
+              }`}
             >
               <div className="min-w-0 flex items-center gap-2.5">
                 <div className="w-7 h-7 rounded-lg bg-white border border-gray-200 text-gray-600 flex items-center justify-center shrink-0">
@@ -164,18 +197,24 @@ export default function CareerGroundTruthAutofill({ formUrl, opportunity }) {
                 </div>
                 <div className="min-w-0">
                   <span className="text-[10px] text-gray-400 font-semibold block uppercase tracking-wider">{f.label}</span>
-                  <span className="text-xs font-bold text-gray-900 block truncate" title={f.value}>{f.value}</span>
+                  <span
+                    className={`text-xs block truncate ${isEmpty ? 'italic font-normal text-amber-700' : 'font-bold text-gray-900'}`}
+                    title={isEmpty ? 'Empty — fill manually' : f.value}
+                  >
+                    {isEmpty ? 'Empty — fill manually' : f.value}
+                  </span>
                 </div>
               </div>
 
               <button
                 onClick={() => handleCopySingle(f.label, f.value)}
-                className={`p-1.5 rounded-lg border transition-colors shrink-0 cursor-pointer ${
+                disabled={isEmpty}
+                className={`p-1.5 rounded-lg border transition-colors shrink-0 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed ${
                   isCopied
                     ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
                     : 'bg-white hover:bg-gray-100 text-gray-500 hover:text-gray-900 border-gray-200'
                 }`}
-                title={`Copy ${f.label}`}
+                title={isEmpty ? 'Empty field' : `Copy ${f.label}`}
               >
                 {isCopied ? <Check className="w-3 h-3 text-emerald-700" /> : <Copy className="w-3 h-3" />}
               </button>

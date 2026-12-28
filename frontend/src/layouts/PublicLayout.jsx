@@ -47,9 +47,10 @@ export default function PublicLayout() {
           <div>
             <h4 className="text-sm font-semibold text-gray-900 tracking-wider uppercase mb-4">Legal & Ethics</h4>
             <ul className="space-y-2.5 text-sm text-gray-600">
+              <li><Link to="/privacy" className="hover:text-[#05603a] font-medium">Privacy Policy</Link></li>
+              <li><Link to="/terms" className="hover:text-[#05603a] font-medium">Terms of Service</Link></li>
               <li><span className="text-emerald-700 font-medium">✓ Zero-Hallucination Policy</span></li>
               <li><span className="text-emerald-700 font-medium">✓ Ethical Human-in-Loop</span></li>
-              <li><span className="text-emerald-700 font-medium">✓ No Automated CAPTCHA Bypass</span></li>
               <li><span className="text-gray-400 text-xs">© 2026 applyZen. All rights reserved.</span></li>
             </ul>
           </div>

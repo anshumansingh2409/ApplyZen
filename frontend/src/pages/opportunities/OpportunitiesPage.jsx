@@ -784,18 +784,29 @@ export default function OpportunitiesPage() {
 
                 {/* Form Badge, View JD Button & Recruiter Source (with light Google Form bg) */}
                 <div className="mt-3.5 mb-2.5 flex flex-wrap items-center gap-2">
-                  {(opp.google_form_url || opp.prefilled_url || (opp.application_url && (opp.application_url.includes('forms') || opp.application_url.includes('docs.google.com') || opp.application_url.includes('http')))) && (
-                    <button
-                      type="button"
-                      onClick={() => handleOpenFormWithAutofill(opp)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 font-semibold text-[10px] sm:text-xs transition-colors cursor-pointer shadow-2xs whitespace-nowrap"
-                      title={opp.prefilled_url ? "Open pre-filled Google Form (fields populated from Career Ground Truth)" : "Open Google Form"}
-                    >
-                      <span className="text-[10px] shrink-0">📝</span>
-                      <span>Google Form</span>
-                      <ExternalLink className="w-2.5 h-2.5 text-purple-500 shrink-0" />
-                    </button>
-                  )}
+                  {(opp.google_form_url || opp.prefilled_url || (opp.application_url && (opp.application_url.includes('forms') || opp.application_url.includes('docs.google.com') || opp.application_url.includes('http')))) && (() => {
+                    const oppSubmitted = Boolean(
+                      opp.is_submitted ||
+                      ['SUBMITTED', 'APPLIED', 'UNDER_REVIEW', 'SHORTLISTED', 'ASSESSMENT', 'ADMIT_CARD', 'INTERVIEW', 'OFFER'].includes(String(opp.status || '').toUpperCase())
+                    );
+                    const isGf = String(opp.google_form_url || opp.prefilled_url || '').includes('docs.google.com/forms');
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenFormWithAutofill(opp)}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border font-semibold text-[10px] sm:text-xs transition-colors cursor-pointer shadow-2xs whitespace-nowrap ${
+                          oppSubmitted
+                            ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200'
+                            : 'bg-purple-50 hover:bg-purple-100 text-purple-700 border-purple-200'
+                        }`}
+                        title={oppSubmitted ? 'Submitted in ApplyZen — click to view form details' : opp.prefilled_url ? 'Open form with Career Ground Truth' : 'Open Form'}
+                      >
+                        <span className="text-[10px] shrink-0">{oppSubmitted ? '✓' : '📝'}</span>
+                        <span>{oppSubmitted ? 'Submitted • Form' : isGf ? 'Google Form' : 'Open Form'}</span>
+                        <ExternalLink className={`w-2.5 h-2.5 shrink-0 ${oppSubmitted ? 'text-emerald-600' : 'text-purple-500'}`} />
+                      </button>
+                    );
+                  })()}
 
                   <button
                     onClick={() => setSelectedJdOpp(opp)}

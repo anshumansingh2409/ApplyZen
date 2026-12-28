@@ -14,6 +14,7 @@ from app.services.inbox_state import (
     get_active_connected_accounts,
     build_account_regex_filter,
     invalidate_user_opportunity_cache,
+    ensure_compass_email_view,
 )
 
 router = APIRouter(prefix="/opportunities", tags=["Opportunities"])
@@ -28,6 +29,9 @@ async def list_opportunities(current_user: dict = Depends(get_current_user)):
     active_accounts = await get_active_connected_accounts(user_id)
     if not active_accounts:
         return []
+
+    for acc in active_accounts:
+        await ensure_compass_email_view(user_id, acc)
 
     accounts_key = ",".join(sorted(active_accounts))
     cache_key = f"cache:opps:{user_id}:{accounts_key}"
@@ -313,13 +317,69 @@ async def accept_and_submit_opportunity(
             approved=True
         )
 
+    now_iso = datetime.now(timezone.utc).isoformat()
     await opportunity_repo.update(opportunity_id, {
         "status": "APPLIED",
-        "updated_at": datetime.now(timezone.utc).isoformat()
+        "is_submitted": True,
+        "submitted_at": now_iso,
+        "updated_at": now_iso
     })
     await invalidate_user_opportunity_cache(user_id, [opp.get("connected_account")] if opp.get("connected_account") else None)
     await redis_manager.delete(f"cache:opp:{opportunity_id}")
-    return {"success": True, "status": "SUBMITTED", "message": f"Application for {opp.get('company')} accepted and submitted!"}
+    return {
+        "success": True,
+        "status": "SUBMITTED",
+        "is_submitted": True,
+        "submitted_at": now_iso,
+        "message": f"Application for {opp.get('company')} accepted and submitted!"
+    }
+
+
+@router.post("/{opportunity_id}/generate-answer")
+async def generate_answer_for_field(
+    opportunity_id: str,
+    payload: dict = Body(...),
+    current_user: dict = Depends(get_current_user)
+):
+    """
+    Generates an AI-assisted answer for a descriptive form question (e.g. 'Reason For Registering'),
+    strictly respecting any character limit (`max_chars`) from the form or label.
+    """
+    user_id = current_user["_id"]
+    opp = await opportunity_repo.get_by_id(opportunity_id)
+    if not opp or opp.get("user_id") != user_id:
+        raise NotFoundError("Opportunity not found")
+
+    question_label = str(payload.get("question_label") or payload.get("label") or "Reason For Registering").strip()
+    help_text = str(payload.get("help_text") or "").strip()
+    max_chars = payload.get("max_chars")
+
+    from app.database.repositories.career_profile_repository import career_profile_repo
+    from app.database.repositories.resume_repository import resume_repo
+    from app.services.form_ai_helper import generate_form_answer, extract_char_limit
+
+    career_profile = await career_profile_repo.get_by_user_id(user_id) or {}
+    user_resumes = await resume_repo.list_by_user(user_id)
+    selected_res_id = opp.get("selected_resume_id")
+    best_resume = next((r for r in user_resumes if r.get("_id") == selected_res_id), None) or (user_resumes[0] if user_resumes else {})
+
+    effective_limit = extract_char_limit(question_label, help_text, max_chars)
+    answer, source = await generate_form_answer(
+        question_label=question_label,
+        company=opp.get("company", ""),
+        role=opp.get("role", ""),
+        career_profile=career_profile,
+        resume_doc=best_resume,
+        max_chars=effective_limit,
+        help_text=help_text,
+    )
+    return {
+        "success": True,
+        "answer": answer,
+        "source": source,
+        "max_chars": effective_limit,
+        "char_count": len(answer),
+    }
 
 
 @router.post("/{opportunity_id}/inspect-form")
@@ -328,8 +388,8 @@ async def inspect_and_prefill_opportunity_form(
     current_user: dict = Depends(get_current_user)
 ):
     """
-    Triggers the AI agent to re-open the Google Form URL, extract fields,
-    ground them with Career Ground Truth, and generate the pre-filled URL.
+    Triggers the AI agent to re-open the Google Form / Typeform / HTML form URL, extract fields,
+    ground them with Career Ground Truth & matched Resume, and generate the pre-filled URL.
     """
     user_id = current_user["_id"]
     opp = await opportunity_repo.get_by_id(opportunity_id)
@@ -338,8 +398,9 @@ async def inspect_and_prefill_opportunity_form(
 
     raw_app_url = opp.get("application_url")
     raw_gf_url = opp.get("google_form_url")
+    raw_pf_url = opp.get("prefilled_url")
     # Prefer raw application_url when inspecting so prefilled URL params aren't re-parsed awkwardly
-    target_url = raw_app_url or raw_gf_url
+    target_url = raw_app_url or raw_gf_url or raw_pf_url
     if not target_url:
         return {"success": False, "message": "No application or Google Form URL found for this opportunity."}
 
@@ -352,11 +413,12 @@ async def inspect_and_prefill_opportunity_form(
     career_profile = await career_profile_repo.get_by_user_id(user_id) or {}
     real_user = await user_repo.get_by_id(user_id) or {}
     user_doc = {
-        "full_name": real_user.get("full_name") or career_profile.get("full_name") or "",
+        "full_name": career_profile.get("full_name") or real_user.get("full_name") or "",
         "email": real_user.get("email") or ""
     }
     user_resumes = await resume_repo.list_by_user(user_id)
-    best_resume = user_resumes[0] if user_resumes else {}
+    selected_res_id = opp.get("selected_resume_id")
+    best_resume = next((r for r in user_resumes if r.get("_id") == selected_res_id), None) or (user_resumes[0] if user_resumes else {})
 
     inspect_res = await form_agent.inspect_and_auto_fill(
         form_url=target_url,

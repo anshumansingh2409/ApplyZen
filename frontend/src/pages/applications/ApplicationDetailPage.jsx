@@ -212,10 +212,24 @@ export default function ApplicationDetailPage() {
               href={formUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold shadow-xs transition-colors"
-              title="Open Google Form with candidate fields pre-filled"
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-white text-xs font-bold shadow-xs transition-colors ${
+                ['SUBMITTED', 'APPLIED', 'UNDER_REVIEW', 'SHORTLISTED', 'ASSESSMENT', 'ADMIT_CARD', 'INTERVIEW', 'OFFER'].includes(String(application.status || '').toUpperCase())
+                  ? 'bg-emerald-600 hover:bg-emerald-700'
+                  : 'bg-purple-600 hover:bg-purple-700'
+              }`}
+              title={
+                ['SUBMITTED', 'APPLIED', 'UNDER_REVIEW', 'SHORTLISTED', 'ASSESSMENT', 'ADMIT_CARD', 'INTERVIEW', 'OFFER'].includes(String(application.status || '').toUpperCase())
+                  ? 'Application submitted in ApplyZen — click to view form link'
+                  : 'Open form with candidate fields pre-filled'
+              }
             >
-              <span>{application.prefilled_url ? '📝 Open Pre-filled Form' : '📝 Open Form'}</span>
+              <span>
+                {['SUBMITTED', 'APPLIED', 'UNDER_REVIEW', 'SHORTLISTED', 'ASSESSMENT', 'ADMIT_CARD', 'INTERVIEW', 'OFFER'].includes(String(application.status || '').toUpperCase())
+                  ? 'Submitted ✓ • View Form'
+                  : application.prefilled_url
+                  ? 'Open Pre-filled Form'
+                  : 'Open Form'}
+              </span>
               <ExternalLink className="w-3.5 h-3.5" />
             </a>
           )}

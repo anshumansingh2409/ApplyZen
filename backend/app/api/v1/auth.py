@@ -154,8 +154,44 @@ async def export_data(current_user: dict = Depends(get_current_user)):
 
 @router.delete("/account")
 async def delete_account(current_user: dict = Depends(get_current_user)):
+    from app.database.mongodb import get_database
     from app.database.repositories.user_repository import user_repo
-    await user_repo.update(current_user["_id"], {"is_active": False, "deleted": True})
     from app.cache.redis import redis_manager
-    await redis_manager.delete(f"user:session:{current_user['_id']}")
-    return {"success": True, "message": "Account has been deleted"}
+    from app.services.inbox_state import drop_compass_email_view
+
+    user_id = current_user["_id"]
+    db = get_database()
+
+    # Collect linked mailbox emails so we can drop their Compass views & caches
+    conns = await db.oauth_connections.find({"user_id": user_id}, {"account_email": 1}).to_list(20)
+    linked_emails = {c.get("account_email") for c in conns if c.get("account_email")}
+    if current_user.get("email"):
+        linked_emails.add(current_user["email"])
+
+    # Cascade delete all user-scoped documents so no orphan data remains in MongoDB Compass
+    user_apps = await db.applications.find({"user_id": user_id}, {"_id": 1}).to_list(1000)
+    app_ids = [a["_id"] for a in user_apps if a.get("_id")]
+    if app_ids:
+        await db.application_events.delete_many({"application_id": {"$in": app_ids}})
+
+    for coll_name in (
+        "career_profiles",
+        "oauth_connections",
+        "opportunities",
+        "applications",
+        "ingested_emails",
+        "mailbox_sync_state",
+        "notifications",
+        "resumes",
+    ):
+        await db[coll_name].delete_many({"user_id": user_id})
+
+    for mail in linked_emails:
+        await drop_compass_email_view(user_id, mail)
+        await redis_manager.delete(f"cache:opps:{user_id}:{str(mail).strip().lower()}")
+
+    await redis_manager.delete(f"cache:opps:{user_id}")
+    await redis_manager.delete(f"profile:user:{user_id}")
+    await redis_manager.delete(f"user:session:{user_id}")
+    await user_repo.delete(user_id)
+    return {"success": True, "message": "Account and all associated data have been permanently deleted"}
