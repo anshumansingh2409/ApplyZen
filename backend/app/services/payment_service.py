@@ -1,8 +1,9 @@
 """
-ApplyZen Real INR Payment (Razorpay) & Admin Coupon Service
-Strictly enforces server-side pricing, coupon validation, HMAC-SHA256 signature
-verification, and Razorpay API double-verification so no dummy/fake payments can succeed.
+ApplyZen Real INR Payment (Cashfree Payments) & Admin Coupon Service
+Strictly enforces server-side pricing, coupon validation, Cashfree API double-verification,
+and HMAC-SHA256 webhook signature verification so no dummy/fake payments can succeed.
 """
+import base64
 import hashlib
 import hmac
 import re
@@ -19,14 +20,14 @@ from app.cache.redis import redis_manager
 from app.core.config import settings
 from app.core.exceptions import (
     ApplyZenException,
-    DuplicateError,
     NotFoundError,
 )
 from app.core.logging import logger
 from app.database.mongodb import get_database
 from app.database.repositories.user_repository import user_repo
 
-RAZORPAY_API_BASE = "https://api.razorpay.com/v1"
+CASHFREE_SANDBOX_BASE = "https://sandbox.cashfree.com/pg"
+CASHFREE_PRODUCTION_BASE = "https://api.cashfree.com/pg"
 COUPON_CODE_PATTERN = re.compile(r"^[A-Z0-9][A-Z0-9_-]{2,31}$")
 UPI_ID_PATTERN = re.compile(r"^[a-zA-Z0-9._-]{2,256}@[a-zA-Z]{2,64}$")
 
@@ -115,6 +116,15 @@ SUPPORTED_UPI_APPS = [
     {"id": "bhim", "name": "BHIM / Other UPI", "short": "BHIM / UPI", "handle_hint": "name@upi"},
 ]
 
+# Maps UI payment tiles to Cashfree order_meta.payment_methods codes
+CASHFREE_METHOD_MAP = {
+    "upi_qr": "upi",
+    "upi": "upi",
+    "card": "cc,dc",
+    "netbanking": "nb",
+    "wallet": "app",
+}
+
 
 def format_inr(paise: int) -> str:
     rupees = paise / 100
@@ -135,37 +145,63 @@ def is_placeholder_value(val: Optional[str]) -> bool:
     )
 
 
+def get_cashfree_env() -> str:
+    raw = (settings.CASHFREE_ENV or "sandbox").strip().lower()
+    return "production" if raw in ("production", "prod", "live") else "sandbox"
+
+
+def get_cashfree_base_url() -> str:
+    return CASHFREE_PRODUCTION_BASE if get_cashfree_env() == "production" else CASHFREE_SANDBOX_BASE
+
+
 def get_gateway_status() -> Dict[str, Any]:
-    key_id = (settings.RAZORPAY_KEY_ID or "").strip()
-    key_secret = (settings.RAZORPAY_KEY_SECRET or "").strip()
-    configured = not is_placeholder_value(key_id) and not is_placeholder_value(key_secret)
+    app_id = (settings.CASHFREE_APP_ID or "").strip()
+    secret_key = (settings.CASHFREE_SECRET_KEY or "").strip()
+    configured = not is_placeholder_value(app_id) and not is_placeholder_value(secret_key)
+    env = get_cashfree_env()
     if not configured:
         mode = "unconfigured"
-    elif key_id.startswith("rzp_live_"):
-        mode = "live"
     else:
-        mode = "test"
+        mode = env  # "sandbox" or "production"
     return {
-        "provider": "razorpay",
+        "provider": "cashfree",
         "configured": configured,
         "mode": mode,
         "currency": "INR",
-        "webhook_configured": not is_placeholder_value(settings.RAZORPAY_WEBHOOK_SECRET),
+        "webhook_configured": not is_placeholder_value(settings.CASHFREE_WEBHOOK_SECRET) or configured,
     }
 
 
-def require_razorpay_credentials() -> tuple[str, str]:
+def require_cashfree_credentials() -> tuple[str, str]:
     status = get_gateway_status()
     if not status["configured"]:
         raise ApplyZenException(
             status_code=503,
             message=(
-                "Razorpay payment gateway is not configured on the server yet. "
-                "Add RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in backend/.env to enable real payments."
+                "Cashfree payment gateway is not configured on the server yet. "
+                "Add CASHFREE_APP_ID and CASHFREE_SECRET_KEY in backend/.env to enable real payments."
             ),
             error_code="PAYMENT_GATEWAY_NOT_CONFIGURED",
         )
-    return settings.RAZORPAY_KEY_ID.strip(), settings.RAZORPAY_KEY_SECRET.strip()
+    return settings.CASHFREE_APP_ID.strip(), settings.CASHFREE_SECRET_KEY.strip()
+
+
+def _cashfree_headers() -> Dict[str, str]:
+    app_id, secret_key = require_cashfree_credentials()
+    return {
+        "x-client-id": app_id,
+        "x-client-secret": secret_key,
+        "x-api-version": (settings.CASHFREE_API_VERSION or "2023-08-01").strip(),
+        "Content-Type": "application/json",
+    }
+
+
+def sanitize_indian_phone(raw_phone: Optional[str]) -> str:
+    digits = re.sub(r"\D", "", str(raw_phone or ""))
+    if len(digits) >= 10:
+        return digits[-10:]
+    # Cashfree requires a 10-digit customer_phone on order creation
+    return "9999999999"
 
 
 def get_plan_or_raise(plan_id: str, require_paid: bool = False) -> Dict[str, Any]:
@@ -226,9 +262,8 @@ def compute_discount_paise(coupon: Dict[str, Any], original_amount_paise: int) -
     else:
         raw_discount = int(round(discount_value * 100))
 
-    # Keep rupee precision clean and never exceed original price
     discount_paise = max(0, min(raw_discount, original_amount_paise))
-    # Ensure Razorpay minimum payable amount of ₹1 (100 paise) unless strictly free (0 paise)
+    # Cashfree minimum payable order amount is ₹1 (100 paise) unless strictly free (0 paise)
     remaining = original_amount_paise - discount_paise
     if 0 < remaining < 100:
         discount_paise = original_amount_paise - 100
@@ -335,10 +370,7 @@ async def consume_coupon_atomically(
     plan_id: str,
     discount_paise: int,
 ) -> bool:
-    """
-    Atomically increments coupon used_count respecting max_uses and records redemption.
-    Idempotent by order_id.
-    """
+    """Atomically increments coupon used_count respecting max_uses and records redemption."""
     db = get_database()
     existing_redemption = await db.coupon_redemptions.find_one({"order_id": order_id})
     if existing_redemption:
@@ -349,13 +381,11 @@ async def consume_coupon_atomically(
         return False
 
     max_uses = coupon.get("max_uses")
-    # Build atomic guard query for real MongoDB
     update_query: Dict[str, Any] = {"_id": coupon["_id"]}
     if max_uses is not None:
         update_query["used_count"] = {"$lt": int(max_uses)}
 
     if hasattr(db.coupons, "find_one_and_update"):
-        # Handle in-memory mock which may not implement $lt
         if db.coupons.__class__.__name__ == "InMemoryCollection":
             if max_uses is not None and int(coupon.get("used_count", 0)) >= int(max_uses):
                 return False
@@ -372,10 +402,7 @@ async def consume_coupon_atomically(
         if not updated:
             return False
     else:
-        await db.coupons.update_one(
-            {"_id": coupon["_id"]},
-            {"$inc": {"used_count": 1}},
-        )
+        await db.coupons.update_one({"_id": coupon["_id"]}, {"$inc": {"used_count": 1}})
 
     await db.coupon_redemptions.insert_one({
         "_id": str(uuid.uuid4()),
@@ -391,42 +418,71 @@ async def consume_coupon_atomically(
     return True
 
 
-def verify_checkout_signature(razorpay_order_id: str, razorpay_payment_id: str, razorpay_signature: str) -> bool:
-    _, key_secret = require_razorpay_credentials()
-    payload = f"{razorpay_order_id}|{razorpay_payment_id}".encode("utf-8")
-    expected = hmac.new(key_secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected, (razorpay_signature or "").strip())
-
-
-def verify_webhook_signature(raw_body: bytes, signature: str) -> bool:
-    webhook_secret = (settings.RAZORPAY_WEBHOOK_SECRET or "").strip()
-    if is_placeholder_value(webhook_secret):
-        logger.warning("[PaymentWebhook] Webhook called but RAZORPAY_WEBHOOK_SECRET is not configured.")
+def verify_cashfree_webhook_signature(raw_body: bytes, timestamp: str, signature: str) -> bool:
+    """
+    Verifies Cashfree webhook HMAC-SHA256 signature:
+    base64_encode(HMAC-SHA256(secret, timestamp + raw_body))
+    """
+    secret = (settings.CASHFREE_WEBHOOK_SECRET or "").strip()
+    if is_placeholder_value(secret):
+        secret = (settings.CASHFREE_SECRET_KEY or "").strip()
+    if is_placeholder_value(secret):
+        logger.warning("[PaymentWebhook] Cashfree secret not configured.")
         return False
-    expected = hmac.new(webhook_secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected, (signature or "").strip())
+    if not timestamp or not signature:
+        return False
+
+    signed_payload = timestamp.encode("utf-8") + raw_body
+    digest = hmac.new(secret.encode("utf-8"), signed_payload, hashlib.sha256).digest()
+    expected = base64.b64encode(digest).decode("utf-8")
+    return hmac.compare_digest(expected, signature.strip())
 
 
-async def create_razorpay_order(amount_paise: int, receipt: str, notes: Dict[str, str]) -> Dict[str, Any]:
-    key_id, key_secret = require_razorpay_credentials()
-    payload = {
-        "amount": int(amount_paise),
-        "currency": "INR",
-        "receipt": receipt[:40],
-        "notes": notes,
+async def create_cashfree_order(
+    order_id: str,
+    amount_paise: int,
+    customer_id: str,
+    customer_name: str,
+    customer_email: str,
+    customer_phone: str,
+    return_url: str,
+    order_note: str,
+    payment_method: Optional[str] = None,
+    tags: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    headers = _cashfree_headers()
+    base_url = get_cashfree_base_url()
+
+    safe_cust_id = re.sub(r"[^a-zA-Z0-9_-]", "_", str(customer_id))[:45] or "applyzen_user"
+    order_meta: Dict[str, Any] = {"return_url": return_url}
+    if payment_method and payment_method in CASHFREE_METHOD_MAP:
+        order_meta["payment_methods"] = CASHFREE_METHOD_MAP[payment_method]
+
+    payload: Dict[str, Any] = {
+        "order_id": order_id,
+        "order_amount": round(int(amount_paise) / 100.0, 2),
+        "order_currency": "INR",
+        "customer_details": {
+            "customer_id": safe_cust_id,
+            "customer_name": (customer_name or "ApplyZen User")[:80],
+            "customer_email": (customer_email or "user@applyzen.com")[:100],
+            "customer_phone": sanitize_indian_phone(customer_phone),
+        },
+        "order_meta": order_meta,
+        "order_note": order_note[:180],
     }
+    if tags:
+        # Cashfree tags values must be strings
+        payload["order_tags"] = {str(k)[:32]: str(v)[:100] for k, v in tags.items() if v is not None}
+
     try:
         async with httpx.AsyncClient(timeout=20.0) as client:
-            resp = await client.post(
-                f"{RAZORPAY_API_BASE}/orders",
-                json=payload,
-                auth=(key_id, key_secret),
-            )
+            resp = await client.post(f"{base_url}/orders", json=payload, headers=headers)
     except httpx.HTTPError as exc:
-        logger.error(f"[Razorpay] Order creation network error: {exc}")
+        logger.error(f"[Cashfree] Order creation network error: {exc}")
         raise ApplyZenException(
             status_code=502,
-            message="Unable to reach Razorpay payment gateway. Please try again.",
+            message="Unable to reach Cashfree payment gateway. Please try again.",
             error_code="GATEWAY_UNREACHABLE",
         )
 
@@ -434,10 +490,10 @@ async def create_razorpay_order(amount_paise: int, receipt: str, notes: Dict[str
         err_detail = resp.text
         try:
             err_json = resp.json()
-            err_detail = err_json.get("error", {}).get("description") or err_detail
+            err_detail = err_json.get("message") or err_json.get("error") or err_detail
         except Exception:
             pass
-        logger.error(f"[Razorpay] Order creation failed ({resp.status_code}): {err_detail}")
+        logger.error(f"[Cashfree] Order creation failed ({resp.status_code}): {err_detail}")
         raise ApplyZenException(
             status_code=502,
             message=f"Payment gateway rejected order creation: {err_detail}",
@@ -446,73 +502,91 @@ async def create_razorpay_order(amount_paise: int, receipt: str, notes: Dict[str
     return resp.json()
 
 
-async def fetch_razorpay_payment(payment_id: str) -> Dict[str, Any]:
-    key_id, key_secret = require_razorpay_credentials()
+async def fetch_cashfree_order(cf_order_id: str) -> Dict[str, Any]:
+    headers = _cashfree_headers()
+    base_url = get_cashfree_base_url()
     try:
         async with httpx.AsyncClient(timeout=20.0) as client:
-            resp = await client.get(
-                f"{RAZORPAY_API_BASE}/payments/{payment_id}",
-                auth=(key_id, key_secret),
-            )
+            resp = await client.get(f"{base_url}/orders/{cf_order_id}", headers=headers)
     except httpx.HTTPError as exc:
-        logger.error(f"[Razorpay] Fetch payment network error: {exc}")
+        logger.error(f"[Cashfree] Fetch order network error: {exc}")
         raise ApplyZenException(
             status_code=502,
-            message="Unable to verify payment status with Razorpay right now.",
+            message="Unable to verify order status with Cashfree right now.",
             error_code="GATEWAY_VERIFY_UNREACHABLE",
         )
 
     if resp.status_code != 200:
-        logger.error(f"[Razorpay] Fetch payment failed ({resp.status_code}): {resp.text}")
+        logger.error(f"[Cashfree] Fetch order failed ({resp.status_code}): {resp.text}")
         raise ApplyZenException(
             status_code=400,
-            message="Could not verify this payment ID with Razorpay.",
-            error_code="PAYMENT_NOT_FOUND_ON_GATEWAY",
+            message="Could not verify this order ID with Cashfree.",
+            error_code="ORDER_NOT_FOUND_ON_GATEWAY",
         )
     return resp.json()
 
 
-async def capture_razorpay_payment(payment_id: str, amount_paise: int) -> Dict[str, Any]:
-    key_id, key_secret = require_razorpay_credentials()
+async def fetch_cashfree_order_payments(cf_order_id: str) -> List[Dict[str, Any]]:
+    headers = _cashfree_headers()
+    base_url = get_cashfree_base_url()
     try:
         async with httpx.AsyncClient(timeout=20.0) as client:
-            resp = await client.post(
-                f"{RAZORPAY_API_BASE}/payments/{payment_id}/capture",
-                json={"amount": int(amount_paise), "currency": "INR"},
-                auth=(key_id, key_secret),
-            )
+            resp = await client.get(f"{base_url}/orders/{cf_order_id}/payments", headers=headers)
     except httpx.HTTPError as exc:
-        logger.error(f"[Razorpay] Capture network error: {exc}")
-        raise ApplyZenException(
-            status_code=502,
-            message="Payment authorized but capture could not be completed. Support will auto-reconcile.",
-            error_code="GATEWAY_CAPTURE_FAILED",
-        )
-
+        logger.warning(f"[Cashfree] Fetch payments network error: {exc}")
+        return []
     if resp.status_code != 200:
-        logger.error(f"[Razorpay] Capture failed ({resp.status_code}): {resp.text}")
-        raise ApplyZenException(
-            status_code=400,
-            message="Payment could not be captured on Razorpay.",
-            error_code="GATEWAY_CAPTURE_REJECTED",
-        )
-    return resp.json()
+        return []
+    data = resp.json()
+    return data if isinstance(data, list) else []
+
+
+def extract_payment_instrument(payment_entity: Dict[str, Any], fallback_method: str = "cashfree") -> Dict[str, Optional[str]]:
+    """Extracts human-readable instrument info from Cashfree payment object."""
+    group = str(payment_entity.get("payment_group") or fallback_method or "cashfree").lower()
+    pm = payment_entity.get("payment_method") or {}
+    if not isinstance(pm, dict):
+        pm = {}
+
+    upi_id = None
+    card_last4 = None
+    card_network = None
+    bank = None
+    wallet = None
+
+    if "upi" in pm and isinstance(pm["upi"], dict):
+        upi_id = pm["upi"].get("upi_id")
+    if "card" in pm and isinstance(pm["card"], dict):
+        card_num = str(pm["card"].get("card_number") or "")
+        if len(card_num) >= 4:
+            card_last4 = card_num[-4:]
+        card_network = pm["card"].get("card_network")
+    if "netbanking" in pm and isinstance(pm["netbanking"], dict):
+        bank = pm["netbanking"].get("netbanking_bank_name") or pm["netbanking"].get("netbanking_bank_code")
+    if "app" in pm and isinstance(pm["app"], dict):
+        wallet = pm["app"].get("provider")
+
+    return {
+        "method": group,
+        "upi_id": upi_id,
+        "card_last4": card_last4,
+        "card_network": card_network,
+        "bank": bank,
+        "wallet": wallet,
+    }
 
 
 async def finalize_paid_order(
     order_doc: Dict[str, Any],
     payment_details: Dict[str, Any],
-    source: str = "checkout_verify",
+    source: str = "cashfree_verify",
 ) -> Dict[str, Any]:
-    """
-    Idempotent atomic activation of subscription after cryptographic + API verification.
-    """
+    """Idempotent atomic activation of subscription after Cashfree API or webhook verification."""
     db = get_database()
     order_id = order_doc["_id"]
     user_id = order_doc["user_id"]
-    rzp_payment_id = payment_details.get("id")
+    cf_payment_id = str(payment_details.get("cf_payment_id") or payment_details.get("id") or "")
 
-    # Idempotency check: if already paid, return existing receipt
     if order_doc.get("status") == "PAID":
         existing_receipt = await db.payments.find_one({"order_id": order_id})
         if existing_receipt:
@@ -522,7 +596,6 @@ async def finalize_paid_order(
     now = datetime.now(timezone.utc)
     now_iso = now.isoformat()
 
-    # Transition order atomically so duplicate verify + webhook calls cannot double-activate
     if db.payment_orders.__class__.__name__ == "InMemoryCollection":
         latest_order = await db.payment_orders.find_one({"_id": order_id})
         if latest_order and latest_order.get("status") == "PAID":
@@ -535,7 +608,7 @@ async def finalize_paid_order(
             {
                 "$set": {
                     "status": "PAID",
-                    "razorpay_payment_id": rzp_payment_id,
+                    "cf_payment_id": cf_payment_id or None,
                     "verified_via": source,
                     "paid_at": now_iso,
                     "updated_at": now_iso,
@@ -548,7 +621,7 @@ async def finalize_paid_order(
             {
                 "$set": {
                     "status": "PAID",
-                    "razorpay_payment_id": rzp_payment_id,
+                    "cf_payment_id": cf_payment_id or None,
                     "verified_via": source,
                     "paid_at": now_iso,
                     "updated_at": now_iso,
@@ -578,7 +651,7 @@ async def finalize_paid_order(
             discount_paise=int(locked_order.get("discount_paise", 0)),
         )
 
-    # Calculate subscription expiry (extend if same active plan)
+    # Extend subscription expiry by 30 days
     user_doc = await user_repo.get_by_id(user_id)
     duration_days = int(PLAN_BY_ID.get(locked_order["plan_id"], {}).get("duration_days", 30) or 30)
     base_time = now
@@ -592,35 +665,35 @@ async def finalize_paid_order(
             base_time = existing_exp
     expires_at_iso = (base_time + timedelta(days=duration_days)).isoformat()
 
-    # Extract authoritative payment instrument details from Razorpay response
-    method = payment_details.get("method") or locked_order.get("preferred_method") or "razorpay"
-    card_info = payment_details.get("card") or {}
-    vpa = payment_details.get("vpa")
-    bank = payment_details.get("bank")
-    wallet = payment_details.get("wallet")
+    instrument = extract_payment_instrument(
+        payment_details,
+        fallback_method=locked_order.get("preferred_method") or "cashfree",
+    )
+    method = instrument["method"] or "cashfree"
     final_paise = int(locked_order["final_amount_paise"])
     original_paise = int(locked_order["original_amount_paise"])
     discount_paise = int(locked_order.get("discount_paise", 0))
 
-    tx_id = rzp_payment_id or f"AZPAY-{uuid.uuid4().hex[:12].upper()}"
+    tx_id = cf_payment_id or locked_order.get("cashfree_order_id") or f"AZCF-{uuid.uuid4().hex[:10].upper()}"
     receipt_doc = {
         "_id": str(uuid.uuid4()),
         "transaction_id": tx_id,
+        "provider": "cashfree",
         "order_id": order_id,
-        "razorpay_order_id": locked_order.get("razorpay_order_id"),
-        "razorpay_payment_id": rzp_payment_id,
+        "cashfree_order_id": locked_order.get("cashfree_order_id"),
+        "cf_payment_id": cf_payment_id or None,
         "user_id": user_id,
         "user_email": locked_order.get("user_email"),
         "plan_id": locked_order["plan_id"],
         "plan": locked_order["plan_name"],
         "plan_display_name": locked_order.get("plan_display_name"),
         "payment_method": method,
-        "upi_app": locked_order.get("upi_app") if method == "upi" else None,
-        "upi_id": vpa or (locked_order.get("upi_id") if method == "upi" else None),
-        "card_last4": card_info.get("last4"),
-        "card_network": card_info.get("network"),
-        "bank": bank,
-        "wallet": wallet,
+        "upi_app": locked_order.get("upi_app") if "upi" in method else None,
+        "upi_id": instrument["upi_id"] or (locked_order.get("upi_id") if "upi" in method else None),
+        "card_last4": instrument["card_last4"],
+        "card_network": instrument["card_network"],
+        "bank": instrument["bank"],
+        "wallet": instrument["wallet"],
         "coupon_code": coupon_code,
         "currency": "INR",
         "original_amount_paise": original_paise,
@@ -637,14 +710,13 @@ async def finalize_paid_order(
     }
     await db.payments.insert_one(receipt_doc)
 
-    # Activate subscription on user record & invalidate Redis session cache
     await user_repo.update(
         user_id,
         {
             "subscription_plan": locked_order["plan_name"],
             "subscription_status": "active",
             "subscription_expires_at": expires_at_iso,
-            "last_payment_id": rzp_payment_id or tx_id,
+            "last_payment_id": tx_id,
             "updated_at": now_iso,
         },
     )

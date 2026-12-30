@@ -1,5 +1,5 @@
 """
-ApplyZen Subscription, Payment & Coupon Schemas
+ApplyZen Subscription, Cashfree Payment & Coupon Schemas
 """
 from typing import Optional, List, Literal
 from pydantic import BaseModel, Field
@@ -16,12 +16,11 @@ class CreateOrderRequest(BaseModel):
     payment_method: Optional[Literal["upi_qr", "upi", "card", "netbanking", "wallet"]] = "upi_qr"
     upi_app: Optional[str] = Field(None, max_length=40)
     upi_id: Optional[str] = Field(None, max_length=100)
+    customer_phone: Optional[str] = Field(None, max_length=20)
 
 
 class VerifyPaymentRequest(BaseModel):
-    razorpay_order_id: str = Field(..., min_length=5, max_length=100)
-    razorpay_payment_id: str = Field(..., min_length=5, max_length=100)
-    razorpay_signature: str = Field(..., min_length=10, max_length=256)
+    order_id: str = Field(..., min_length=4, max_length=100)
 
 
 class AdminCreateCouponRequest(BaseModel):

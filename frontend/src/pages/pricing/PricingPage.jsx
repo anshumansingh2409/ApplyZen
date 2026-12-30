@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   Check,
   ArrowLeft,
@@ -28,7 +28,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import {
   subscriptionService,
-  loadRazorpayScript,
+  loadCashfreeScript,
   formatINR,
 } from '../../services/subscription.service';
 
@@ -159,64 +159,6 @@ const PAYMENT_TILES = [
 
 const POPULAR_BANKS = ['HDFC Bank', 'ICICI Bank', 'State Bank of India', 'Axis Bank', 'Kotak Mahindra'];
 
-const METHOD_DISPLAY_CONFIG = {
-  upi_qr: {
-    blocks: {
-      primary: { name: 'Scan & Pay (UPI QR)', instruments: [{ method: 'upi', flows: ['qr', 'intent', 'collect'] }] },
-      other: {
-        name: 'Other Payment Methods',
-        instruments: [{ method: 'card' }, { method: 'netbanking' }, { method: 'wallet' }],
-      },
-    },
-    sequence: ['block.primary', 'block.other'],
-    preferences: { show_default_blocks: true },
-  },
-  upi: {
-    blocks: {
-      primary: { name: 'Pay via UPI', instruments: [{ method: 'upi' }] },
-      other: {
-        name: 'Other Payment Methods',
-        instruments: [{ method: 'card' }, { method: 'netbanking' }, { method: 'wallet' }],
-      },
-    },
-    sequence: ['block.primary', 'block.other'],
-    preferences: { show_default_blocks: true },
-  },
-  card: {
-    blocks: {
-      primary: { name: 'Credit / Debit Card', instruments: [{ method: 'card' }] },
-      other: {
-        name: 'Other Payment Methods',
-        instruments: [{ method: 'upi' }, { method: 'netbanking' }, { method: 'wallet' }],
-      },
-    },
-    sequence: ['block.primary', 'block.other'],
-    preferences: { show_default_blocks: true },
-  },
-  netbanking: {
-    blocks: {
-      primary: { name: 'Net Banking', instruments: [{ method: 'netbanking' }] },
-      other: {
-        name: 'Other Payment Methods',
-        instruments: [{ method: 'upi' }, { method: 'card' }, { method: 'wallet' }],
-      },
-    },
-    sequence: ['block.primary', 'block.other'],
-    preferences: { show_default_blocks: true },
-  },
-  wallet: {
-    blocks: {
-      primary: { name: 'Wallets', instruments: [{ method: 'wallet' }] },
-      other: {
-        name: 'Other Payment Methods',
-        instruments: [{ method: 'upi' }, { method: 'card' }, { method: 'netbanking' }],
-      },
-    },
-    sequence: ['block.primary', 'block.other'],
-    preferences: { show_default_blocks: true },
-  },
-};
-
 function getApiErrorInfo(err, fallback = 'Something went wrong. Please try again.') {
   const code = err?.response?.data?.error_code || err?.response?.data?.detail?.error_code;
   const message =
@@ -230,6 +172,7 @@ function getApiErrorInfo(err, fallback = 'Something went wrong. Please try again
 
 export default function PricingPage() {
   const { user, updateUser } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [plans, setPlans] = useState([]);
   const [gatewayStatus, setGatewayStatus] = useState(null);
   const [history, setHistory] = useState([]);
@@ -241,6 +184,7 @@ export default function PricingPage() {
   const [paymentMethod, setPaymentMethod] = useState('upi_qr');
   const [selectedUpiApp, setSelectedUpiApp] = useState('gpay');
   const [upiId, setUpiId] = useState('');
+  const [customerPhone, setCustomerPhone] = useState(user?.phone || '');
   const [showCouponBox, setShowCouponBox] = useState(false);
   const [couponInput, setCouponInput] = useState('');
   const [appliedCoupon, setAppliedCoupon] = useState(null);
@@ -250,6 +194,7 @@ export default function PricingPage() {
   const [processing, setProcessing] = useState(false);
   const [checkoutError, setCheckoutError] = useState('');
   const [paymentSuccess, setPaymentSuccess] = useState(null);
+  const [returnVerifyError, setReturnVerifyError] = useState('');
 
   const loadData = useCallback(async () => {
     try {
@@ -274,6 +219,59 @@ export default function PricingPage() {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  // Auto-verify Cashfree redirect return (?order_id=az_...)
+  useEffect(() => {
+    const returnedOrderId = searchParams.get('order_id');
+    if (!returnedOrderId || !user) return;
+
+    let cancelled = false;
+    setProcessing(true);
+    setReturnVerifyError('');
+
+    subscriptionService
+      .verifyPayment(returnedOrderId)
+      .then((verifyRes) => {
+        if (cancelled) return;
+        const nextPlan = verifyRes.plan;
+        if (nextPlan) {
+          setActivePlan(nextPlan);
+          if (updateUser) {
+            updateUser({
+              subscription_plan: nextPlan,
+              subscription_status: 'active',
+              subscription_expires_at: verifyRes.subscription_expires_at,
+            });
+          }
+        }
+        setSelectedPlan(
+          plans.find((p) => p.plan_name === nextPlan) || {
+            id: nextPlan?.toLowerCase() || 'pro',
+            name: verifyRes.receipt?.plan_display_name || `${nextPlan} Plan`,
+            plan_name: nextPlan,
+          }
+        );
+        setPaymentSuccess(verifyRes.receipt);
+        loadData();
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setReturnVerifyError(
+          getApiErrorInfo(err, 'Could not verify this Cashfree payment yet.').message
+        );
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setProcessing(false);
+          searchParams.delete('order_id');
+          setSearchParams(searchParams, { replace: true });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [searchParams, user, plans, updateUser, loadData, setSearchParams]);
 
   const handleOpenCheckout = (plan) => {
     setSelectedPlan(plan);
@@ -334,13 +332,13 @@ export default function PricingPage() {
     setProcessing(true);
 
     try {
-      // Send clean method ID (backend accepts upi_qr, upi, card, netbanking, wallet)
       const orderRes = await subscriptionService.createOrder({
         planId: selectedPlan.id,
         couponCode: appliedCoupon?.code || null,
         paymentMethod,
         upiApp: paymentMethod === 'upi' ? selectedUpiApp : paymentMethod === 'upi_qr' ? 'qr' : null,
         upiId: paymentMethod === 'upi' && upiId.trim() ? upiId.trim() : null,
+        customerPhone: customerPhone.trim() || null,
       });
 
       if (orderRes.activated_by_coupon) {
@@ -359,84 +357,42 @@ export default function PricingPage() {
         return;
       }
 
-      const sdkLoaded = await loadRazorpayScript();
-      if (!sdkLoaded || !window.Razorpay) {
-        throw new Error('Could not load the payment window. Please check your connection and try again.');
+      const sdkLoaded = await loadCashfreeScript();
+      if (!sdkLoaded || !window.Cashfree) {
+        throw new Error('Could not load Cashfree Checkout. Please check your connection and try again.');
       }
 
-      const rzpMethod = paymentMethod === 'upi_qr' ? 'upi' : paymentMethod;
-      const options = {
-        key: orderRes.key_id,
-        amount: orderRes.amount_paise,
-        currency: 'INR',
-        name: 'ApplyZen',
-        description: `${orderRes.plan_display_name} — 30 days`,
-        order_id: orderRes.order_id,
-        prefill: {
-          name: orderRes.prefill?.name || user?.full_name || '',
-          email: orderRes.prefill?.email || user?.email || '',
-          contact: orderRes.prefill?.contact || '',
-          ...(paymentMethod === 'upi' && orderRes.prefill?.vpa
-            ? { method: 'upi', vpa: orderRes.prefill.vpa }
-            : { method: rzpMethod }),
-        },
-        notes: {
-          plan_id: orderRes.plan_id,
-          coupon_code: orderRes.coupon_code || '',
-          payment_preference: paymentMethod,
-          upi_app: orderRes.upi_app || '',
-        },
-        config: {
-          display: METHOD_DISPLAY_CONFIG[paymentMethod] || METHOD_DISPLAY_CONFIG.upi_qr,
-        },
-        theme: { color: '#05603a' },
-        modal: {
-          ondismiss: () => {
-            setProcessing(false);
-            setCheckoutError('Payment was cancelled before completion.');
-          },
-        },
-        handler: async (rzpResponse) => {
-          try {
-            const verifyRes = await subscriptionService.verifyPayment({
-              razorpay_order_id: rzpResponse.razorpay_order_id,
-              razorpay_payment_id: rzpResponse.razorpay_payment_id,
-              razorpay_signature: rzpResponse.razorpay_signature,
-            });
-            const nextPlan = verifyRes.plan || orderRes.plan_name;
-            setActivePlan(nextPlan);
-            if (updateUser) {
-              updateUser({
-                subscription_plan: nextPlan,
-                subscription_status: 'active',
-                subscription_expires_at: verifyRes.subscription_expires_at,
-              });
-            }
-            setPaymentSuccess(verifyRes.receipt);
-            loadData();
-          } catch (verifyErr) {
-            setCheckoutError(
-              getApiErrorInfo(
-                verifyErr,
-                'Could not confirm payment yet. If the amount was debited, your plan will activate automatically shortly.'
-              ).message
-            );
-          } finally {
-            setProcessing(false);
-          }
-        },
-      };
+      const cashfree = window.Cashfree({
+        mode: orderRes.gateway_mode === 'production' ? 'production' : 'sandbox',
+      });
 
-      const rzp = new window.Razorpay(options);
-      rzp.on('payment.failed', (failResp) => {
+      const checkoutResult = await cashfree.checkout({
+        paymentSessionId: orderRes.payment_session_id,
+        redirectTarget: '_modal',
+      });
+
+      if (checkoutResult?.error) {
         setProcessing(false);
         setCheckoutError(
-          failResp?.error?.description ||
-            failResp?.error?.reason ||
-            'Payment failed. Please try again or choose another method.'
+          checkoutResult.error.message || 'Payment was cancelled or failed. Please try again.'
         );
-      });
-      rzp.open();
+        return;
+      }
+
+      // Always verify strictly on the backend against Cashfree PG API
+      const verifyRes = await subscriptionService.verifyPayment(orderRes.order_id);
+      const nextPlan = verifyRes.plan || orderRes.plan_name;
+      setActivePlan(nextPlan);
+      if (updateUser) {
+        updateUser({
+          subscription_plan: nextPlan,
+          subscription_status: 'active',
+          subscription_expires_at: verifyRes.subscription_expires_at,
+        });
+      }
+      setPaymentSuccess(verifyRes.receipt);
+      loadData();
+      setProcessing(false);
     } catch (err) {
       setProcessing(false);
       const { code, message } = getApiErrorInfo(err, 'Unable to start payment. Please try again.');
@@ -702,7 +658,7 @@ export default function PricingPage() {
                       <div className="flex items-center gap-3 text-xs text-gray-600 dark:text-gray-400">
                         <CreditCard className="w-5 h-5 text-[#05603a] dark:text-emerald-400 shrink-0" />
                         <span>
-                          Supports all Indian Debit &amp; Credit cards (Visa, Mastercard, RuPay). Card details are entered securely inside the Razorpay window.
+                          Supports all Indian Debit &amp; Credit cards (Visa, Mastercard, RuPay). Card details are entered securely inside the Cashfree window.
                         </span>
                       </div>
                     )}
@@ -750,7 +706,7 @@ export default function PricingPage() {
                 </div>
               )}
 
-              {/* STEP 2: Additional Details / Coupon Code Accordion */}
+              {/* STEP 2: Additional Details / Phone & Coupon Code */}
               <div className="space-y-3 pt-1">
                 <div className="flex items-center gap-2.5">
                   <span className="w-6 h-6 rounded-full bg-[#05603a] text-white text-xs font-bold flex items-center justify-center shrink-0">
@@ -760,6 +716,23 @@ export default function PricingPage() {
                     Additional Details
                   </h3>
                 </div>
+
+                {!isFreeByCoupon && (
+                  <div className="space-y-1">
+                    <label className="block text-[11px] font-semibold text-gray-600 dark:text-gray-400">
+                      Mobile Number <span className="font-normal text-gray-400">(10 digits, for payment confirmation)</span>
+                    </label>
+                    <input
+                      type="tel"
+                      inputMode="numeric"
+                      maxLength={15}
+                      value={customerPhone}
+                      onChange={(e) => setCustomerPhone(e.target.value)}
+                      placeholder="e.g. 9876543210"
+                      className="w-full text-xs bg-gray-50/70 dark:bg-gray-900/40 px-3.5 py-2.5 rounded-xl border border-gray-200 dark:border-gray-700 focus:outline-none focus:border-[#05603a] focus:ring-1 focus:ring-[#05603a]"
+                    />
+                  </div>
+                )}
 
                 {appliedCoupon ? (
                   <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-[#e6f4ea] dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 text-xs">
@@ -839,7 +812,7 @@ export default function PricingPage() {
                   <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                   <span>
                     {user?.is_admin
-                      ? 'Gateway keys not configured yet. Add RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in backend/.env to accept payments.'
+                      ? 'Gateway keys not configured yet. Add CASHFREE_APP_ID, CASHFREE_SECRET_KEY, and CASHFREE_ENV in backend/.env to accept payments.'
                       : 'Online payments are temporarily unavailable. Please try again shortly.'}
                   </span>
                 </div>
@@ -1014,6 +987,13 @@ export default function PricingPage() {
         )}
       </div>
 
+      {returnVerifyError && (
+        <div className="max-w-xl mx-auto p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0 text-amber-600" />
+          <span>{returnVerifyError}</span>
+        </div>
+      )}
+
       {loading ? (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
           {[1, 2, 3].map((i) => (
@@ -1107,7 +1087,7 @@ export default function PricingPage() {
       <div className="flex flex-col sm:flex-row items-center justify-center gap-3 text-xs text-gray-500 pt-1">
         <span className="inline-flex items-center gap-1.5">
           <Lock className="w-3.5 h-3.5 text-[#05603a]" />
-          Secured by Razorpay
+          Secured by Cashfree Payments
         </span>
         <span className="hidden sm:inline text-gray-300">•</span>
         <div className="flex flex-wrap items-center justify-center gap-2">

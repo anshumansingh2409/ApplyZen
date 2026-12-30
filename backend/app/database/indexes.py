@@ -89,10 +89,10 @@ async def setup_indexes(db):
         await db.coupon_redemptions.create_index([("coupon_code", 1), ("user_id", 1)])
         await db.coupon_redemptions.create_index([("order_id", 1)], unique=True, sparse=True)
 
-        # Payment Orders & Verified Payments
-        await db.payment_orders.create_index([("razorpay_order_id", 1)], unique=True, sparse=True)
+        # Payment Orders & Verified Payments (Cashfree)
+        await db.payment_orders.create_index([("cashfree_order_id", 1)], unique=True, sparse=True)
         await db.payment_orders.create_index([("user_id", 1), ("created_at", -1)])
-        await db.payments.create_index([("razorpay_payment_id", 1)], unique=True, sparse=True)
+        await db.payments.create_index([("cf_payment_id", 1)], unique=True, sparse=True)
         await db.payments.create_index([("user_id", 1), ("created_at", -1)])
 
         logger.info("MongoDB indexes verified/created successfully.")

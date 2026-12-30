@@ -59,10 +59,12 @@ class Settings(BaseSettings):
     # Admin Access (comma-separated emails granted admin privileges in addition to role='admin')
     ADMIN_EMAILS: str = ""
 
-    # Razorpay Payment Gateway (India - INR, UPI, Netbanking, Cards, Wallets)
-    RAZORPAY_KEY_ID: Optional[str] = None
-    RAZORPAY_KEY_SECRET: Optional[str] = None
-    RAZORPAY_WEBHOOK_SECRET: Optional[str] = None
+    # Cashfree Payments Gateway (India - INR, UPI QR, UPI, Cards, Netbanking, Wallets)
+    CASHFREE_APP_ID: Optional[str] = None
+    CASHFREE_SECRET_KEY: Optional[str] = None
+    CASHFREE_ENV: str = "sandbox"  # "sandbox" or "production"
+    CASHFREE_WEBHOOK_SECRET: Optional[str] = None
+    CASHFREE_API_VERSION: str = "2023-08-01"
 
     # Frontend URL & Email Verification (Resend & SMTP)
     FRONTEND_URL: str = "http://localhost:5173"

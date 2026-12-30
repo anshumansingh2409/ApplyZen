@@ -783,27 +783,19 @@ export default function OpportunitiesPage() {
                 </div>
 
                 {/* Form Badge, View JD Button & Recruiter Source (with light Google Form bg) */}
-                <div className="mt-3.5 mb-2.5 flex flex-wrap items-center gap-2">
+                <div className="mt-6 mb-3 flex flex-wrap items-center gap-2">
                   {(opp.google_form_url || opp.prefilled_url || (opp.application_url && (opp.application_url.includes('forms') || opp.application_url.includes('docs.google.com') || opp.application_url.includes('http')))) && (() => {
-                    const oppSubmitted = Boolean(
-                      opp.is_submitted ||
-                      ['SUBMITTED', 'APPLIED', 'UNDER_REVIEW', 'SHORTLISTED', 'ASSESSMENT', 'ADMIT_CARD', 'INTERVIEW', 'OFFER'].includes(String(opp.status || '').toUpperCase())
-                    );
-                    const isGf = String(opp.google_form_url || opp.prefilled_url || '').includes('docs.google.com/forms');
+                    const isGf = String(opp.google_form_url || opp.prefilled_url || opp.application_url || '').includes('docs.google.com/forms') || String(opp.google_form_url || opp.prefilled_url || opp.application_url || '').includes('forms.gle');
                     return (
                       <button
                         type="button"
                         onClick={() => handleOpenFormWithAutofill(opp)}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border font-semibold text-[10px] sm:text-xs transition-colors cursor-pointer shadow-2xs whitespace-nowrap ${
-                          oppSubmitted
-                            ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200'
-                            : 'bg-purple-50 hover:bg-purple-100 text-purple-700 border-purple-200'
-                        }`}
-                        title={oppSubmitted ? 'Submitted in ApplyZen — click to view form details' : opp.prefilled_url ? 'Open form with Career Ground Truth' : 'Open Form'}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border font-semibold text-[10px] sm:text-xs transition-colors cursor-pointer shadow-2xs whitespace-nowrap bg-purple-50 hover:bg-purple-100 text-purple-700 border-purple-200"
+                        title={opp.prefilled_url ? 'Open form with Career Ground Truth' : 'Open Form'}
                       >
-                        <span className="text-[10px] shrink-0">{oppSubmitted ? '✓' : '📝'}</span>
-                        <span>{oppSubmitted ? 'Submitted • Form' : isGf ? 'Google Form' : 'Open Form'}</span>
-                        <ExternalLink className={`w-2.5 h-2.5 shrink-0 ${oppSubmitted ? 'text-emerald-600' : 'text-purple-500'}`} />
+                        <span className="text-[10px] shrink-0">📝</span>
+                        <span>{isGf ? 'Google Form' : 'Open Form'}</span>
+                        <ExternalLink className="w-2.5 h-2.5 shrink-0 text-purple-500" />
                       </button>
                     );
                   })()}

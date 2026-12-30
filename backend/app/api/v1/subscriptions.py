@@ -1,5 +1,5 @@
 """
-ApplyZen Subscriptions, Real Razorpay INR Payments, Admin Coupons & Support Endpoints
+ApplyZen Subscriptions, Real Cashfree INR Payments, Admin Coupons & Support Endpoints
 """
 import json
 import uuid
@@ -9,6 +9,7 @@ from typing import Optional
 from fastapi import APIRouter, Body, Depends, Header, Request
 
 from app.auth.dependencies import get_current_admin, get_current_user
+from app.core.config import settings
 from app.core.exceptions import (
     ApplyZenException,
     DuplicateError,
@@ -30,19 +31,19 @@ from app.services.payment_service import (
     SUPPORTED_PAYMENT_METHODS,
     SUPPORTED_UPI_APPS,
     UPI_ID_PATTERN,
-    capture_razorpay_payment,
+    create_cashfree_order,
     evaluate_coupon_for_plan,
-    fetch_razorpay_payment,
+    fetch_cashfree_order,
+    fetch_cashfree_order_payments,
     finalize_paid_order,
     format_inr,
     generate_coupon_code,
     get_gateway_status,
     get_plan_or_raise,
     normalize_coupon_code,
-    require_razorpay_credentials,
-    create_razorpay_order,
-    verify_checkout_signature,
-    verify_webhook_signature,
+    require_cashfree_credentials,
+    sanitize_indian_phone,
+    verify_cashfree_webhook_signature,
 )
 
 sub_router = APIRouter(prefix="/subscriptions", tags=["Subscriptions"])
@@ -57,9 +58,7 @@ async def get_plans():
 
 @sub_router.get("/config")
 async def get_payment_config():
-    """
-    Returns non-secret gateway status, INR plans, and supported Indian payment methods.
-    """
+    """Returns non-secret gateway status, INR currency, and supported Indian payment methods."""
     return {
         "currency": "INR",
         "symbol": "₹",
@@ -76,22 +75,22 @@ async def validate_coupon(
     current_user: dict = Depends(get_current_user),
 ):
     plan = get_plan_or_raise(payload.plan_id, require_paid=True)
-    result = await evaluate_coupon_for_plan(payload.code, plan, current_user["_id"])
-    return result
+    return await evaluate_coupon_for_plan(payload.code, plan, current_user["_id"])
 
 
-# --- Real Order Creation (Razorpay INR or Validated 100%-Off Admin Coupon) ---
+# --- Real Order Creation (Cashfree INR or Validated 100%-Off Admin Coupon) ---
 @sub_router.post("/orders")
 async def create_payment_order(
     payload: CreateOrderRequest,
+    request: Request,
     current_user: dict = Depends(get_current_user),
 ):
     plan = get_plan_or_raise(payload.plan_id, require_paid=True)
     user_id = current_user["_id"]
     user_email = current_user.get("email", "")
     user_name = current_user.get("full_name", "Applicant")
+    user_phone = sanitize_indian_phone(payload.customer_phone or current_user.get("phone"))
 
-    # Optional UPI ID format check
     clean_upi_id: Optional[str] = None
     if payload.upi_id and payload.upi_id.strip():
         clean_upi_id = payload.upi_id.strip()
@@ -114,15 +113,15 @@ async def create_payment_order(
     final_paise = max(0, original_paise - discount_paise)
     now_iso = datetime.now(timezone.utc).isoformat()
     order_id = str(uuid.uuid4())
-    receipt_ref = f"az_{uuid.uuid4().hex[:16]}"
+    cf_order_id = f"az_{uuid.uuid4().hex[:16]}"
     db = get_database()
 
     # Case 1: 100%-off admin-generated coupon (strictly verified on server)
     if final_paise == 0 and applied_coupon:
         order_doc = {
             "_id": order_id,
-            "receipt": receipt_ref,
-            "razorpay_order_id": None,
+            "provider": "cashfree",
+            "cashfree_order_id": None,
             "user_id": user_id,
             "user_email": user_email,
             "plan_id": plan["id"],
@@ -143,7 +142,7 @@ async def create_payment_order(
         await db.payment_orders.insert_one(order_doc)
         receipt = await finalize_paid_order(
             order_doc=order_doc,
-            payment_details={"id": f"COUPON-{uuid.uuid4().hex[:10].upper()}", "method": "coupon"},
+            payment_details={"cf_payment_id": f"COUPON-{uuid.uuid4().hex[:10].upper()}", "payment_group": "coupon"},
             source="free_coupon",
         )
         return {
@@ -155,27 +154,43 @@ async def create_payment_order(
             "subscription_plan": plan["plan_name"],
         }
 
-    # Case 2: Paid order -> ALWAYS require real Razorpay gateway (zero dummy fallback!)
-    key_id, _ = require_razorpay_credentials()
-    rzp_order = await create_razorpay_order(
+    # Case 2: Paid order -> ALWAYS require real Cashfree gateway (zero dummy fallback!)
+    require_cashfree_credentials()
+    origin_header = request.headers.get("origin") or settings.FRONTEND_URL or "http://localhost:5173"
+    return_url = f"{origin_header.rstrip('/')}/pricing?order_id={{order_id}}"
+
+    cf_order = await create_cashfree_order(
+        order_id=cf_order_id,
         amount_paise=final_paise,
-        receipt=receipt_ref,
-        notes={
+        customer_id=user_id,
+        customer_name=user_name,
+        customer_email=user_email,
+        customer_phone=user_phone,
+        return_url=return_url,
+        order_note=f"ApplyZen {plan['name']} (30 days)",
+        payment_method=payload.payment_method or "upi_qr",
+        tags={
             "applyzen_order_id": order_id,
             "user_id": user_id,
-            "user_email": user_email,
             "plan_id": plan["id"],
             "coupon_code": applied_coupon or "",
-            "preferred_method": payload.payment_method or "upi",
-            "upi_app": payload.upi_app or "",
         },
     )
-    rzp_order_id = rzp_order["id"]
+
+    payment_session_id = cf_order.get("payment_session_id")
+    if not payment_session_id:
+        raise ApplyZenException(
+            status_code=502,
+            message="Cashfree did not return a payment session ID. Please try again.",
+            error_code="MISSING_PAYMENT_SESSION",
+        )
 
     order_doc = {
         "_id": order_id,
-        "receipt": receipt_ref,
-        "razorpay_order_id": rzp_order_id,
+        "provider": "cashfree",
+        "cashfree_order_id": cf_order.get("order_id") or cf_order_id,
+        "cf_internal_id": str(cf_order.get("cf_order_id") or ""),
+        "payment_session_id": payment_session_id,
         "user_id": user_id,
         "user_email": user_email,
         "plan_id": plan["id"],
@@ -186,8 +201,8 @@ async def create_payment_order(
         "discount_paise": discount_paise,
         "final_amount_paise": final_paise,
         "coupon_code": applied_coupon,
-        "preferred_method": payload.payment_method or "upi",
-        "upi_app": payload.upi_app if payload.payment_method == "upi" else None,
+        "preferred_method": payload.payment_method or "upi_qr",
+        "upi_app": payload.upi_app if payload.payment_method == "upi" else ("qr" if payload.payment_method == "upi_qr" else None),
         "upi_id": clean_upi_id if payload.payment_method == "upi" else None,
         "status": "CREATED",
         "created_at": now_iso,
@@ -198,10 +213,11 @@ async def create_payment_order(
     return {
         "success": True,
         "activated_by_coupon": False,
-        "key_id": key_id,
-        "gateway_mode": get_gateway_status()["mode"],
-        "order_id": rzp_order_id,
+        "provider": "cashfree",
+        "gateway_mode": get_gateway_status()["mode"],  # "sandbox" or "production"
+        "order_id": order_doc["cashfree_order_id"],
         "internal_order_id": order_id,
+        "payment_session_id": payment_session_id,
         "amount_paise": final_paise,
         "original_amount_paise": original_paise,
         "discount_paise": discount_paise,
@@ -212,38 +228,25 @@ async def create_payment_order(
         "plan_name": plan["plan_name"],
         "plan_display_name": plan["name"],
         "coupon_code": applied_coupon,
-        "preferred_method": payload.payment_method or "upi",
-        "upi_app": payload.upi_app if payload.payment_method == "upi" else None,
-        "upi_id": clean_upi_id if payload.payment_method == "upi" else None,
-        "prefill": {
-            "name": user_name,
-            "email": user_email,
-            "contact": current_user.get("phone") or "",
-            "method": payload.payment_method or "upi",
-            "vpa": clean_upi_id or "",
-        },
+        "preferred_method": payload.payment_method or "upi_qr",
     }
 
 
-# --- Strict Server-Side Payment Verification ---
+# --- Strict Server-Side Payment Verification (Cashfree API Double-Check) ---
 @sub_router.post("/verify")
 async def verify_payment(
     payload: VerifyPaymentRequest,
     current_user: dict = Depends(get_current_user),
 ):
-    """
-    Verifies Razorpay HMAC-SHA256 signature AND double-checks the payment directly
-    against Razorpay's API before activating the subscription.
-    """
+    """Verifies order status, currency, and exact INR amount directly with Cashfree PG API."""
     db = get_database()
-    order_doc = await db.payment_orders.find_one({"razorpay_order_id": payload.razorpay_order_id})
+    order_doc = await db.payment_orders.find_one({"cashfree_order_id": payload.order_id})
     if not order_doc:
         raise NotFoundError("Payment order not found.")
 
     if order_doc["user_id"] != current_user["_id"]:
         raise PermissionDeniedError("This payment order does not belong to your account.")
 
-    # Return existing receipt safely if already finalized (e.g., by webhook)
     if order_doc.get("status") == "PAID":
         receipt = await db.payments.find_one({"order_id": order_doc["_id"]})
         if receipt:
@@ -254,75 +257,45 @@ async def verify_payment(
             "receipt": receipt,
             "plan": order_doc["plan_name"],
             "subscription_plan": order_doc["plan_name"],
+            "subscription_expires_at": receipt.get("subscription_expires_at") if receipt else None,
         }
 
-    # 1. Cryptographic signature verification
-    sig_ok = verify_checkout_signature(
-        payload.razorpay_order_id,
-        payload.razorpay_payment_id,
-        payload.razorpay_signature,
-    )
-    if not sig_ok:
-        logger.warning(
-            f"[PaymentSecurity] Invalid signature attempt by user={current_user['_id']} "
-            f"order={payload.razorpay_order_id} payment={payload.razorpay_payment_id}"
-        )
-        await db.payment_orders.update_one(
-            {"_id": order_doc["_id"]},
-            {
-                "$set": {
-                    "last_verification_error": "INVALID_SIGNATURE",
-                    "updated_at": datetime.now(timezone.utc).isoformat(),
-                }
-            },
-        )
-        raise ApplyZenException(
-            status_code=400,
-            message="Payment signature verification failed. Payment was NOT accepted.",
-            error_code="INVALID_PAYMENT_SIGNATURE",
-        )
+    # Authoritative server-to-server check with Cashfree
+    cf_order = await fetch_cashfree_order(payload.order_id)
+    cf_status = str(cf_order.get("order_status", "")).upper()
+    cf_currency = str(cf_order.get("order_currency", "")).upper()
+    cf_amount_paise = int(round(float(cf_order.get("order_amount", -1)) * 100))
 
-    # 2. Authoritative server-to-server check with Razorpay Payments API
-    rzp_payment = await fetch_razorpay_payment(payload.razorpay_payment_id)
-    if rzp_payment.get("order_id") != payload.razorpay_order_id:
-        raise ApplyZenException(
-            status_code=400,
-            message="Payment does not match the created order.",
-            error_code="PAYMENT_ORDER_MISMATCH",
-        )
-    if str(rzp_payment.get("currency", "")).upper() != "INR":
+    if cf_currency != "INR":
         raise ApplyZenException(
             status_code=400,
             message="Payment currency mismatch. Only INR payments are accepted.",
             error_code="PAYMENT_CURRENCY_MISMATCH",
         )
-    if int(rzp_payment.get("amount", -1)) != int(order_doc["final_amount_paise"]):
+    if cf_amount_paise != int(order_doc["final_amount_paise"]):
         raise ApplyZenException(
             status_code=400,
             message="Paid amount does not match the expected order total.",
             error_code="PAYMENT_AMOUNT_MISMATCH",
         )
-
-    rzp_status = str(rzp_payment.get("status", "")).lower()
-    if rzp_status == "authorized":
-        rzp_payment = await capture_razorpay_payment(
-            payload.razorpay_payment_id,
-            int(order_doc["final_amount_paise"]),
-        )
-        rzp_status = str(rzp_payment.get("status", "")).lower()
-
-    if rzp_status != "captured":
+    if cf_status != "PAID":
         raise ApplyZenException(
             status_code=400,
-            message=f"Payment is not completed yet (status: {rzp_status or 'unknown'}).",
-            error_code="PAYMENT_NOT_CAPTURED",
+            message=f"Payment is not completed yet (status: {cf_status or 'PENDING'}).",
+            error_code="PAYMENT_NOT_PAID",
         )
 
-    # 3. Atomically activate subscription & save receipt
+    # Fetch authoritative payment details (UPI ID, card last4, bank, wallet, cf_payment_id)
+    payments = await fetch_cashfree_order_payments(payload.order_id)
+    successful_payment = next(
+        (p for p in payments if str(p.get("payment_status", "")).upper() == "SUCCESS"),
+        payments[0] if payments else {"cf_payment_id": payload.order_id, "payment_group": order_doc.get("preferred_method")},
+    )
+
     receipt = await finalize_paid_order(
         order_doc=order_doc,
-        payment_details=rzp_payment,
-        source="checkout_verify",
+        payment_details=successful_payment,
+        source="cashfree_verify",
     )
     return {
         "success": True,
@@ -335,17 +308,18 @@ async def verify_payment(
     }
 
 
-# --- Razorpay Webhook (Backup server-to-server reconciliation) ---
+# --- Cashfree Webhook (Server-to-Server Reconciliation Backup) ---
 @sub_router.post("/webhook")
-async def razorpay_webhook(
+async def cashfree_webhook(
     request: Request,
-    x_razorpay_signature: Optional[str] = Header(None, alias="X-Razorpay-Signature"),
+    x_webhook_signature: Optional[str] = Header(None, alias="x-webhook-signature"),
+    x_webhook_timestamp: Optional[str] = Header(None, alias="x-webhook-timestamp"),
 ):
     raw_body = await request.body()
-    if not verify_webhook_signature(raw_body, x_razorpay_signature or ""):
+    if not verify_cashfree_webhook_signature(raw_body, x_webhook_timestamp or "", x_webhook_signature or ""):
         raise ApplyZenException(
             status_code=400,
-            message="Invalid webhook signature.",
+            message="Invalid Cashfree webhook signature.",
             error_code="INVALID_WEBHOOK_SIGNATURE",
         )
 
@@ -354,39 +328,38 @@ async def razorpay_webhook(
     except Exception:
         raise ApplyZenException(status_code=400, message="Invalid webhook JSON payload.")
 
-    event_name = event_data.get("event", "")
+    event_type = str(event_data.get("type", "")).upper()
+    data = event_data.get("data") or {}
+    order_entity = data.get("order") or {}
+    payment_entity = data.get("payment") or {}
+    cf_order_id = order_entity.get("order_id")
+
     db = get_database()
-
-    if event_name in ("payment.captured", "order.paid"):
-        payment_entity = event_data.get("payload", {}).get("payment", {}).get("entity", {})
-        rzp_order_id = payment_entity.get("order_id") or (
-            event_data.get("payload", {}).get("order", {}).get("entity", {}).get("id")
-        )
-        if rzp_order_id and payment_entity:
-            order_doc = await db.payment_orders.find_one({"razorpay_order_id": rzp_order_id})
+    if event_type == "PAYMENT_SUCCESS_WEBHOOK" and cf_order_id:
+        order_doc = await db.payment_orders.find_one({"cashfree_order_id": cf_order_id})
+        if order_doc:
+            pay_amount_paise = int(round(float(payment_entity.get("payment_amount") or order_entity.get("order_amount") or -1) * 100))
+            pay_currency = str(payment_entity.get("payment_currency") or order_entity.get("order_currency") or "").upper()
+            pay_status = str(payment_entity.get("payment_status") or "").upper()
             if (
-                order_doc
-                and str(payment_entity.get("currency", "")).upper() == "INR"
-                and int(payment_entity.get("amount", -1)) == int(order_doc["final_amount_paise"])
-                and str(payment_entity.get("status", "")).lower() == "captured"
+                pay_currency == "INR"
+                and pay_amount_paise == int(order_doc["final_amount_paise"])
+                and pay_status == "SUCCESS"
             ):
-                await finalize_paid_order(order_doc, payment_entity, source=f"webhook:{event_name}")
-    elif event_name == "payment.failed":
-        payment_entity = event_data.get("payload", {}).get("payment", {}).get("entity", {})
-        rzp_order_id = payment_entity.get("order_id")
-        if rzp_order_id:
-            await db.payment_orders.update_one(
-                {"razorpay_order_id": rzp_order_id, "status": {"$ne": "PAID"}},
-                {
-                    "$set": {
-                        "status": "FAILED",
-                        "failure_reason": payment_entity.get("error_description") or "Payment failed",
-                        "updated_at": datetime.now(timezone.utc).isoformat(),
-                    }
-                },
-            )
+                await finalize_paid_order(order_doc, payment_entity, source="webhook:cashfree")
+    elif event_type in ("PAYMENT_FAILED_WEBHOOK", "PAYMENT_USER_DROPPED_WEBHOOK") and cf_order_id:
+        await db.payment_orders.update_one(
+            {"cashfree_order_id": cf_order_id, "status": {"$ne": "PAID"}},
+            {
+                "$set": {
+                    "status": "FAILED",
+                    "failure_reason": payment_entity.get("payment_message") or event_type,
+                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                }
+            },
+        )
 
-    return {"received": True, "event": event_name}
+    return {"received": True, "type": event_type}
 
 
 # --- User Payment History ---
@@ -408,7 +381,7 @@ async def get_payment_history(current_user: dict = Depends(get_current_user)):
 @sub_router.post("/checkout")
 async def checkout_disabled():
     raise PermissionDeniedError(
-        "Direct simulated checkout is disabled. Use /subscriptions/orders and verified Razorpay checkout."
+        "Direct simulated checkout is disabled. Use /subscriptions/orders and verified Cashfree checkout."
     )
 
 
@@ -440,7 +413,6 @@ async def admin_create_coupon(
     if payload.code and payload.code.strip():
         code = normalize_coupon_code(payload.code)
     else:
-        # Ensure collision-free auto-generated code
         for _ in range(10):
             candidate = generate_coupon_code("AZ")
             if not await db.coupons.find_one({"code": candidate}):

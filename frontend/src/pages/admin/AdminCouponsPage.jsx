@@ -226,7 +226,7 @@ export default function AdminCouponsPage() {
             Coupon Codes &amp; Payment Audit
           </h2>
           <p className="text-xs text-gray-500 mt-1">
-            Generate percentage, flat INR (₹), or 100%-off promo coupons and track verified Razorpay transactions.
+            Generate percentage, flat INR (₹), or 100%-off promo coupons and track verified Cashfree transactions.
           </p>
         </div>
         <button

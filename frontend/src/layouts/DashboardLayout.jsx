@@ -402,7 +402,7 @@ export default function DashboardLayout() {
                     ? 'Reconnect'
                     : integrationStatus?.gmail?.connected
                     ? 'Connected'
-                    : 'Connect'}
+                    : 'Disconnected'}
                 </span>
               </Link>
               <span className="text-gray-300">|</span>
@@ -420,7 +420,7 @@ export default function DashboardLayout() {
                 <span className="font-bold text-gray-800">Outlook</span>
                 <span className={`w-2 h-2 rounded-full ${integrationStatus?.outlook?.connected ? 'bg-emerald-500 animate-pulse' : 'bg-gray-300'}`}></span>
                 <span className={`hidden md:inline-block text-[10px] px-1 py-0.2 rounded font-bold ${integrationStatus?.outlook?.connected ? 'text-blue-700 bg-blue-50' : 'text-gray-500 bg-gray-100'}`}>
-                  {integrationStatus?.outlook?.connected ? 'Connected' : 'Connect'}
+                  {integrationStatus?.outlook?.connected ? 'Connected' : 'Disconnected'}
                 </span>
               </Link>
             </div>
