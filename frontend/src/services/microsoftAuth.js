@@ -1,13 +1,15 @@
 import api from './api';
 import { authService } from './auth.service';
 
+const OAUTH_STORAGE_KEY = 'applyzen_ms_oauth_result';
+
 /**
  * Microsoft Outlook & Office 365 OAuth 2.0 Client (Microsoft Identity Platform)
  */
 export const microsoftAuthClient = {
   getClientId() {
     const id = import.meta.env.VITE_MICROSOFT_CLIENT_ID || localStorage.getItem('applyzen_microsoft_client_id');
-    if (!id || id.trim() === 'ea64387d-8153-43bb-a3ee-8ecf62c8e3aa') {
+    if (!id || id.trim() === 'ea64387d-8153-43bb-a3ee-8ecf62c8e3aa' || id.includes('your_microsoft_client_id')) {
       return '';
     }
     return id.trim();
@@ -24,13 +26,18 @@ export const microsoftAuthClient = {
   },
 
   /**
-   * Helper to open OAuth popup and listen for postMessage / URL redirect
+   * Opens Microsoft OAuth popup and listens via postMessage, BroadcastChannel,
+   * localStorage fallback, and direct URL polling (resilient against COOP / popup isolation).
    */
   _openOAuthPopup({ url, redirectUri, onToken, onError }) {
     const width = 550;
     const height = 680;
     const left = window.screenX + (window.outerWidth - width) / 2;
     const top = window.screenY + (window.outerHeight - height) / 2;
+
+    try {
+      localStorage.removeItem(OAUTH_STORAGE_KEY);
+    } catch {}
 
     const popup = window.open(
       url,
@@ -44,78 +51,112 @@ export const microsoftAuthClient = {
     }
 
     let resolved = false;
+    let bc = null;
 
-    // Listen for postMessage from /auth/callback
-    const messageListener = (event) => {
-      if (event.origin !== window.location.origin) return;
-      if (event.data?.type === 'MICROSOFT_AUTH_SUCCESS') {
+    const cleanup = () => {
+      window.removeEventListener('message', messageListener);
+      window.removeEventListener('storage', storageListener);
+      clearInterval(timer);
+      if (bc) {
+        try { bc.close(); } catch {}
+        bc = null;
+      }
+      try {
+        if (!popup.closed) popup.close();
+      } catch {}
+    };
+
+    const handleResult = (data) => {
+      if (resolved || !data) return;
+      if (data.type === 'MICROSOFT_AUTH_SUCCESS' && (data.access_token || data.code)) {
         resolved = true;
-        window.removeEventListener('message', messageListener);
-        clearInterval(timer);
-        try {
-          popup.close();
-        } catch (e) {}
-        onToken({
-          access_token: event.data.access_token,
-          code: event.data.code
-        });
-      } else if (event.data?.type === 'MICROSOFT_AUTH_ERROR') {
+        cleanup();
+        try { localStorage.removeItem(OAUTH_STORAGE_KEY); } catch {}
+        onToken({ access_token: data.access_token, code: data.code });
+      } else if (data.type === 'MICROSOFT_AUTH_ERROR') {
         resolved = true;
-        window.removeEventListener('message', messageListener);
-        clearInterval(timer);
-        try {
-          popup.close();
-        } catch (e) {}
-        onError?.(event.data.error || 'Microsoft authentication failed.');
+        cleanup();
+        try { localStorage.removeItem(OAUTH_STORAGE_KEY); } catch {}
+        onError?.(data.error || 'Microsoft authentication failed.');
       }
     };
 
-    window.addEventListener('message', messageListener);
+    const messageListener = (event) => {
+      if (event.origin !== window.location.origin) return;
+      handleResult(event.data);
+    };
 
-    // Watch popup closing and check same-origin redirect
+    const storageListener = (event) => {
+      if (event.key !== OAUTH_STORAGE_KEY || !event.newValue) return;
+      try {
+        handleResult(JSON.parse(event.newValue));
+      } catch {}
+    };
+
+    window.addEventListener('message', messageListener);
+    window.addEventListener('storage', storageListener);
+
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        bc = new BroadcastChannel('applyzen_oauth');
+        bc.onmessage = (event) => handleResult(event.data);
+      } catch {}
+    }
+
     const timer = setInterval(() => {
       if (resolved) {
         clearInterval(timer);
         return;
       }
 
+      // Check localStorage relay in case opener was severed by COOP
+      try {
+        const stored = localStorage.getItem(OAUTH_STORAGE_KEY);
+        if (stored) {
+          handleResult(JSON.parse(stored));
+          return;
+        }
+      } catch {}
+
       if (popup.closed) {
         clearInterval(timer);
-        window.removeEventListener('message', messageListener);
-        if (!resolved) {
-          onError?.('Microsoft login window was closed before completion.');
-        }
+        // Brief grace period for postMessage/storage delivery right as popup closes
+        setTimeout(() => {
+          if (!resolved) {
+            try {
+              const storedAfterClose = localStorage.getItem(OAUTH_STORAGE_KEY);
+              if (storedAfterClose) {
+                handleResult(JSON.parse(storedAfterClose));
+                return;
+              }
+            } catch {}
+            cleanup();
+            onError?.('Microsoft login window was closed before completion.');
+          }
+        }, 400);
         return;
       }
 
       try {
         if (popup.location.href.startsWith(redirectUri)) {
-          resolved = true;
-          clearInterval(timer);
-          window.removeEventListener('message', messageListener);
-
           const hash = popup.location.hash.substring(1);
           const params = new URLSearchParams(hash || popup.location.search);
           const token = params.get('access_token');
           const code = params.get('code');
           const error = params.get('error_description') || params.get('error');
 
-          try {
-            popup.close();
-          } catch (e) {}
-
           if (token || code) {
-            onToken({ access_token: token, code: code });
+            handleResult({ type: 'MICROSOFT_AUTH_SUCCESS', access_token: token, code });
           } else if (error) {
-            onError?.(error);
+            handleResult({ type: 'MICROSOFT_AUTH_ERROR', error });
           } else {
-            onError?.('No authentication token received from Microsoft.');
+            handleResult({ type: 'MICROSOFT_AUTH_ERROR', error: 'No authentication token received from Microsoft.' });
           }
         }
-      } catch (e) {
+      } catch {
         // Cross-origin restriction until redirected back to our domain
       }
-    }, 500);
+    }, 400);
   },
 
   /**
@@ -134,7 +175,7 @@ export const microsoftAuthClient = {
     }
 
     const redirectUri = this.getRedirectUri();
-    const scope = 'openid profile email User.Read';
+    const scope = 'openid profile email https://graph.microsoft.com/User.Read';
     const state = `applyzen_ms_${mode}_${Date.now()}`;
     const authUrl = `https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=${encodeURIComponent(
       clientId
@@ -167,7 +208,8 @@ export const microsoftAuthClient = {
   },
 
   /**
-   * Connects Real Microsoft Outlook / Office 365 Inbox for Opportunity Ingestion
+   * Connects Real Microsoft Outlook / Office 365 Inbox for Opportunity Ingestion.
+   * NOTE: Do NOT include 'offline_access' with response_type=token — Microsoft rejects it.
    */
   connectOutlookInbox({ onSuccess, onError, onNeedsClientId }) {
     const clientId = this.getClientId();
@@ -182,7 +224,7 @@ export const microsoftAuthClient = {
     }
 
     const redirectUri = this.getRedirectUri();
-    const scope = 'openid profile email https://graph.microsoft.com/Mail.Read offline_access';
+    const scope = 'openid profile email https://graph.microsoft.com/User.Read https://graph.microsoft.com/Mail.Read';
     const state = `applyzen_ms_inbox_${Date.now()}`;
     const authUrl = `https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=${encodeURIComponent(
       clientId

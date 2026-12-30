@@ -22,7 +22,7 @@ class Settings(BaseSettings):
     # Security & Auth
     JWT_SECRET: str = "applyzen_production_ready_jwt_secret_key_32_characters_minimum"
     JWT_ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440  # 24 hours
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 360  # 6 hours
 
     # Database
     MONGODB_URI: str = "mongodb://localhost:27017/applyzen"
@@ -55,6 +55,14 @@ class Settings(BaseSettings):
     # Playwright
     PLAYWRIGHT_HEADLESS: bool = True
     PLAYWRIGHT_BROWSER_TIMEOUT_MS: int = 30000
+
+    # Admin Access (comma-separated emails granted admin privileges in addition to role='admin')
+    ADMIN_EMAILS: str = ""
+
+    # Razorpay Payment Gateway (India - INR, UPI, Netbanking, Cards, Wallets)
+    RAZORPAY_KEY_ID: Optional[str] = None
+    RAZORPAY_KEY_SECRET: Optional[str] = None
+    RAZORPAY_WEBHOOK_SECRET: Optional[str] = None
 
     # Frontend URL & Email Verification (Resend & SMTP)
     FRONTEND_URL: str = "http://localhost:5173"

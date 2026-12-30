@@ -299,6 +299,7 @@ export default function IntegrationsPage() {
       } else {
         setMessage(res.message || `Scanned Outlook inbox for ${res.account_email}. No new career opportunities found.`);
       }
+      window.dispatchEvent(new CustomEvent('applyzen-opportunities-updated'));
       await fetchStatus();
     } catch (err) {
       setErrorMsg(err.response?.data?.message || err.response?.data?.detail || 'Outlook sync failed.');

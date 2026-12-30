@@ -14,7 +14,7 @@ from app.schemas.auth import (
     PasswordResetConfirm
 )
 from app.auth.service import auth_service
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import get_current_user, is_admin_user
 from app.schemas.user import UserResponse
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -94,6 +94,9 @@ async def get_me(current_user: dict = Depends(get_current_user)):
         "is_active": current_user.get("is_active", True),
         "created_at": current_user.get("created_at"),
         "subscription_plan": current_user.get("subscription_plan", "Free"),
+        "subscription_status": current_user.get("subscription_status"),
+        "subscription_expires_at": current_user.get("subscription_expires_at"),
+        "is_admin": is_admin_user(current_user),
         "two_factor_enabled": current_user.get("two_factor_enabled", False)
     }
 

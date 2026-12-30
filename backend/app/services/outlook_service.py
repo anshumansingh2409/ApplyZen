@@ -181,8 +181,10 @@ class OutlookService:
         """
         Exchanges Microsoft authorization code for access_token and refresh_token, then stores connection.
         """
-        client_id = getattr(settings, "MICROSOFT_CLIENT_ID", None)
-        client_secret = getattr(settings, "MICROSOFT_CLIENT_SECRET", None)
+        client_id = (getattr(settings, "MICROSOFT_CLIENT_ID", None) or "").strip()
+        raw_secret = (getattr(settings, "MICROSOFT_CLIENT_SECRET", None) or "").strip()
+        # Guard against inline comment strings like "// Optional" left in .env
+        client_secret = "" if (not raw_secret or raw_secret.startswith("//") or "optional" in raw_secret.lower()) else raw_secret
 
         if not client_id:
             raise ValueError("MICROSOFT_CLIENT_ID is not configured in backend/.env.")
@@ -191,7 +193,7 @@ class OutlookService:
             "client_id": client_id,
             "code": code.strip(),
             "grant_type": "authorization_code",
-            "redirect_uri": redirect_uri or getattr(settings, "MICROSOFT_REDIRECT_URI", "http://localhost:5173/auth/callback/microsoft"),
+            "redirect_uri": redirect_uri or getattr(settings, "MICROSOFT_REDIRECT_URI", "http://localhost:5173/auth/callback"),
             "scope": "https://graph.microsoft.com/Mail.Read https://graph.microsoft.com/User.Read openid profile email offline_access"
         }
         if client_secret:

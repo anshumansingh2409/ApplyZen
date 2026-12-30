@@ -12,6 +12,7 @@ import urllib.error
 import json
 from typing import Optional, Dict, Any, List
 import httpx
+from app.auth.dependencies import is_admin_user
 from app.database.repositories.user_repository import user_repo
 from app.database.repositories.career_profile_repository import career_profile_repo
 from app.core.security import hash_password, verify_password, create_access_token
@@ -147,6 +148,7 @@ class AuthService:
             "username": username,
             "full_name": new_user["full_name"],
             "role": new_user["role"],
+            "is_admin": is_admin_user(new_user),
             "subscription_plan": new_user["subscription_plan"]
         }
         return {"access_token": token, "token_type": "bearer", "user": user_info}
@@ -184,7 +186,10 @@ class AuthService:
             "username": username,
             "full_name": user.get("full_name", ""),
             "role": user.get("role", "user"),
-            "subscription_plan": user.get("subscription_plan", "Free")
+            "is_admin": is_admin_user(user),
+            "subscription_plan": user.get("subscription_plan", "Free"),
+            "subscription_status": user.get("subscription_status"),
+            "subscription_expires_at": user.get("subscription_expires_at")
         }
         return {"access_token": token, "token_type": "bearer", "user": user_info}
 
@@ -235,7 +240,10 @@ class AuthService:
             "username": username,
             "full_name": user.get("full_name", ""),
             "role": user.get("role", "user"),
-            "subscription_plan": user.get("subscription_plan", "Free")
+            "is_admin": is_admin_user(user),
+            "subscription_plan": user.get("subscription_plan", "Free"),
+            "subscription_status": user.get("subscription_status"),
+            "subscription_expires_at": user.get("subscription_expires_at")
         }
         return {
             "success": True,
@@ -466,7 +474,10 @@ class AuthService:
             "full_name": user.get("full_name", ""),
             "avatar_url": user.get("avatar_url") or avatar_url,
             "role": user.get("role", "user"),
-            "subscription_plan": user.get("subscription_plan", "Free")
+            "is_admin": is_admin_user(user),
+            "subscription_plan": user.get("subscription_plan", "Free"),
+            "subscription_status": user.get("subscription_status"),
+            "subscription_expires_at": user.get("subscription_expires_at")
         }
         return {"access_token": token_jwt, "token_type": "bearer", "user": user_info}
 
@@ -623,7 +634,10 @@ class AuthService:
             "full_name": user.get("full_name", ""),
             "avatar_url": user.get("avatar_url"),
             "role": user.get("role", "user"),
-            "subscription_plan": user.get("subscription_plan", "Free")
+            "is_admin": is_admin_user(user),
+            "subscription_plan": user.get("subscription_plan", "Free"),
+            "subscription_status": user.get("subscription_status"),
+            "subscription_expires_at": user.get("subscription_expires_at")
         }
         return {"access_token": token_jwt, "token_type": "bearer", "user": user_info}
 

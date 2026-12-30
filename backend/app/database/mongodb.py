@@ -135,9 +135,12 @@ class InMemoryCollection:
     async def update_one(self, query: Dict[str, Any], update: Dict[str, Any], upsert: bool = False):
         set_vals = update.get("$set", {})
         unset_vals = update.get("$unset", {})
+        inc_vals = update.get("$inc", {})
         for doc in self.docs:
             if self._matches(doc, query):
                 doc.update(set_vals)
+                for ik, iv in inc_vals.items():
+                    doc[ik] = (doc.get(ik) or 0) + iv
                 for uk in unset_vals:
                     doc.pop(uk, None)
                 class UpdateResult:
@@ -148,6 +151,8 @@ class InMemoryCollection:
             new_doc = query.copy()
             new_doc.update(update.get("$setOnInsert", {}))
             new_doc.update(set_vals)
+            for ik, iv in inc_vals.items():
+                new_doc[ik] = (new_doc.get(ik) or 0) + iv
             for uk in unset_vals:
                 new_doc.pop(uk, None)
             if "_id" not in new_doc:
@@ -161,6 +166,20 @@ class InMemoryCollection:
             matched_count = 0
             modified_count = 0
         return NoUpdateResult()
+
+    async def find_one_and_update(self, query: Dict[str, Any], update: Dict[str, Any], return_document=None):
+        set_vals = update.get("$set", {})
+        unset_vals = update.get("$unset", {})
+        inc_vals = update.get("$inc", {})
+        for doc in self.docs:
+            if self._matches(doc, query):
+                doc.update(set_vals)
+                for ik, iv in inc_vals.items():
+                    doc[ik] = (doc.get(ik) or 0) + iv
+                for uk in unset_vals:
+                    doc.pop(uk, None)
+                return doc.copy()
+        return None
 
     async def update_many(self, query: Dict[str, Any], update: Dict[str, Any]):
         set_vals = update.get("$set", {})

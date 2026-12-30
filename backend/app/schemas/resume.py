@@ -26,6 +26,9 @@ class ResumeResponse(ResumeBase):
     user_id: str
     uploaded_at: Optional[datetime] = None
     times_used: int = 0
+    file_size: Optional[int] = None
+    content_type: Optional[str] = "application/pdf"
+    has_stored_file: bool = True
 
     model_config = ConfigDict(from_attributes=True)
 

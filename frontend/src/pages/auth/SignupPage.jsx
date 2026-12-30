@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { Mail, Lock, User, AtSign, ArrowRight, AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
@@ -7,6 +7,7 @@ import MicrosoftAuthModal from '../../components/auth/MicrosoftAuthModal';
 import VerifyEmailCard from '../../components/auth/VerifyEmailCard';
 import { googleAuthClient } from '../../services/googleAuth';
 import { microsoftAuthClient } from '../../services/microsoftAuth';
+import { authService } from '../../services/auth.service';
 import BrandLogo from '../../components/common/BrandLogo';
 
 export default function SignupPage() {
@@ -27,8 +28,16 @@ export default function SignupPage() {
   const [microsoftModalOpen, setMicrosoftModalOpen] = useState(false);
   const [microsoftLoading, setMicrosoftLoading] = useState(false);
 
-  const { signup, setAuthUser } = useAuth();
+  const { signup, setAuthUser, isAuthenticated } = useAuth();
   const navigate = useNavigate();
+
+  // Wake up cloud backend immediately & skip signup if 6-hour session is still valid
+  useEffect(() => {
+    authService.warmupServer();
+    if (isAuthenticated) {
+      navigate('/dashboard', { replace: true });
+    }
+  }, [isAuthenticated, navigate]);
 
   const handleManualSignup = async (e) => {
     e.preventDefault();

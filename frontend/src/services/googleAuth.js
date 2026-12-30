@@ -63,11 +63,25 @@ export const googleAuthClient = {
           }
 
           try {
-            // Post real Google Access Token to ApplyZen backend
-            const authResult = await authService.googleAuth({
-              access_token: tokenResponse.access_token,
-              mode
-            });
+            // Post real Google Access Token to ApplyZen backend (retry once if server is waking from cold start)
+            let authResult;
+            try {
+              authResult = await authService.googleAuth({
+                access_token: tokenResponse.access_token,
+                mode
+              });
+            } catch (firstErr) {
+              const firstStatus = firstErr.response?.status;
+              if (!firstStatus || [502, 503, 504].includes(firstStatus)) {
+                await new Promise((r) => setTimeout(r, 2500));
+                authResult = await authService.googleAuth({
+                  access_token: tokenResponse.access_token,
+                  mode
+                });
+              } else {
+                throw firstErr;
+              }
+            }
             onSuccess?.(authResult);
           } catch (backendErr) {
             const status = backendErr.response?.status;
@@ -79,10 +93,12 @@ export const googleAuthClient = {
             if (!errorMessage) {
               if (status === 429) {
                 errorMessage = 'ApplyZen server is temporarily rate-limited (HTTP 429). Please wait a moment and try again.';
+              } else if (status === 502 || status === 503 || status === 504) {
+                errorMessage = 'ApplyZen server is waking up from sleep. Please wait 15–30 seconds and try again.';
               } else if (status) {
                 errorMessage = `Failed to authenticate Google account with ApplyZen server (HTTP ${status}).`;
               } else {
-                errorMessage = 'Unable to reach ApplyZen server. Please check your connection or try again in a moment.';
+                errorMessage = 'Unable to reach ApplyZen server (it may be waking up from sleep). Please wait 15–30 seconds and try again.';
               }
             }
 

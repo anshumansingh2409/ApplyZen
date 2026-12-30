@@ -24,6 +24,7 @@ import IntegrationsPage from './pages/integrations/IntegrationsPage';
 import NotificationsPage from './pages/notifications/NotificationsPage';
 import AssistantPage from './pages/assistant/AssistantPage';
 import PricingPage from './pages/pricing/PricingPage';
+import AdminCouponsPage from './pages/admin/AdminCouponsPage';
 import SupportPage from './pages/support/SupportPage';
 import SettingsPage from './pages/settings/SettingsPage';
 import PrivacyPolicyPage from './pages/legal/PrivacyPolicyPage';
@@ -65,6 +66,7 @@ export default function App() {
             <Route path="/notifications" element={<NotificationsPage />} />
             <Route path="/assistant" element={<AssistantPage />} />
             <Route path="/pricing" element={<PricingPage />} />
+            <Route path="/admin/coupons" element={<AdminCouponsPage />} />
             <Route path="/support" element={<SupportPage />} />
             <Route path="/settings" element={<SettingsPage />} />
           </Route>

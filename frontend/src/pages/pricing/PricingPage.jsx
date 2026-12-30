@@ -1,339 +1,1173 @@
-import React, { useState, useEffect } from 'react';
-import { Check, Sparkles, ArrowRight } from 'lucide-react';
-import api from '../../services/api';
+import React, { useState, useEffect, useCallback } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  Check,
+  ArrowLeft,
+  ArrowRight,
+  Lock,
+  CreditCard,
+  Landmark,
+  Wallet,
+  QrCode,
+  Tag,
+  X,
+  AlertCircle,
+  CheckCircle2,
+  Receipt,
+  Loader2,
+  TicketPercent,
+  ChevronDown,
+  ChevronRight,
+  ShieldCheck,
+  Crown,
+  Zap,
+  Rocket,
+  Sparkles,
+  Headphones,
+} from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import {
+  subscriptionService,
+  loadRazorpayScript,
+  formatINR,
+} from '../../services/subscription.service';
+
+/* Minimal clean brand marks for Indian UPI apps */
+function UpiAppLogo({ id, className = 'w-5 h-5' }) {
+  switch (id) {
+    case 'gpay':
+      return (
+        <svg viewBox="0 0 24 24" className={`${className} shrink-0`} aria-hidden="true">
+          <path fill="#4285F4" d="M21.8 12.2c0-.7-.1-1.4-.2-2H12v3.9h5.5c-.2 1.2-.9 2.3-2 3v2.5h3.2c1.9-1.7 3.1-4.3 3.1-7.4z" />
+          <path fill="#34A853" d="M12 22c2.7 0 5-.9 6.7-2.4l-3.2-2.5c-.9.6-2.1 1-3.5 1-2.7 0-4.9-1.8-5.7-4.2H3v2.6C4.7 19.9 8.1 22 12 22z" />
+          <path fill="#FBBC05" d="M6.3 13.9c-.2-.6-.3-1.2-.3-1.9s.1-1.3.3-1.9V7.5H3C2.4 8.9 2 10.4 2 12s.4 3.1 1 4.5l3.3-2.6z" />
+          <path fill="#EA4335" d="M12 5.9c1.5 0 2.8.5 3.9 1.5l2.9-2.9C17 2.9 14.7 2 12 2 8.1 2 4.7 4.1 3 7.5l3.3 2.6c.8-2.4 3-4.2 5.7-4.2z" />
+        </svg>
+      );
+    case 'phonepe':
+      return (
+        <span className={`${className} rounded-full bg-[#5f259f] text-white flex items-center justify-center text-[11px] font-bold shrink-0 leading-none`}>
+          ₹
+        </span>
+      );
+    case 'paytm':
+      return (
+        <svg viewBox="0 0 24 24" className={`${className} shrink-0`} aria-hidden="true">
+          <rect width="24" height="24" rx="6" fill="#EBF7FF" />
+          <rect x="4" y="9" width="16" height="6" rx="2" fill="#00BAF2" />
+          <path d="M6.5 11.2h2.2v1.6H6.5z" fill="#002970" />
+          <circle cx="14.5" cy="12" r="1.4" fill="#002970" />
+        </svg>
+      );
+    case 'supermoney':
+      return (
+        <span className={`${className} rounded-full bg-gradient-to-br from-[#ff3b9a] to-[#5b21b6] text-white flex items-center justify-center text-[10px] font-extrabold shrink-0 leading-none`}>
+          S
+        </span>
+      );
+    case 'amazonpay':
+      return (
+        <svg viewBox="0 0 24 24" className={`${className} shrink-0`} aria-hidden="true">
+          <rect width="24" height="24" rx="6" fill="#FFF8EC" />
+          <text x="12" y="13.5" textAnchor="middle" fontSize="11" fontWeight="800" fill="#232F3E" fontFamily="sans-serif">a</text>
+          <path d="M6.5 16.2c3.2 2.2 7.8 2.2 11 0" fill="none" stroke="#FF9900" strokeWidth="1.8" strokeLinecap="round" />
+          <path d="M16 15.2l1.8.8-.6 1.8" fill="none" stroke="#FF9900" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    default:
+      return (
+        <svg viewBox="0 0 24 24" className={`${className} shrink-0`} aria-hidden="true">
+          <rect width="24" height="24" rx="6" fill="#F0FDF4" />
+          <path d="M9 7l5 5-5 5" fill="none" stroke="#F97316" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M12.5 7l5 5-5 5" fill="none" stroke="#16A34A" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+  }
+}
+
+/* Crisp mini UPI wordmark */
+function UpiWordmark() {
+  return (
+    <span className="inline-flex items-center font-black italic tracking-tight text-lg leading-none select-none">
+      <span className="text-gray-800 dark:text-gray-100">UPI</span>
+      <svg viewBox="0 0 14 16" className="w-3.5 h-4 -ml-0.5" aria-hidden="true">
+        <path d="M2 2l5 6-5 6" fill="none" stroke="#F97316" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M6 2l5 6-5 6" fill="none" stroke="#05603a" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </span>
+  );
+}
+
+/* Clean Mastercard / Visa mini badges */
+function CardBrandMarks() {
+  return (
+    <div className="flex items-center justify-center gap-2 mt-1">
+      <svg viewBox="0 0 32 20" className="w-6 h-4" aria-hidden="true">
+        <circle cx="12" cy="10" r="7" fill="#EB001B" />
+        <circle cx="20" cy="10" r="7" fill="#F79E1B" fillOpacity="0.9" />
+      </svg>
+      <span className="text-[11px] font-black italic text-[#1A1F71] tracking-tight">VISA</span>
+      <span className="text-[10px] font-extrabold text-[#05603a] tracking-tight">RuPay</span>
+    </div>
+  );
+}
+
+const UPI_APPS = [
+  { id: 'gpay', name: 'Google Pay', hint: 'yourname@okaxis' },
+  { id: 'phonepe', name: 'PhonePe', hint: 'mobile@ybl' },
+  { id: 'paytm', name: 'Paytm', hint: 'mobile@ptyes' },
+  { id: 'supermoney', name: 'super.money', hint: 'mobile@superyes' },
+  { id: 'amazonpay', name: 'Amazon Pay', hint: 'mobile@apl' },
+  { id: 'bhim', name: 'BHIM / Other', hint: 'yourname@upi' },
+];
+
+/* Only Indian payment methods — Scan & Pay placed first, International Cards removed */
+const PAYMENT_TILES = [
+  {
+    id: 'upi_qr',
+    label: 'Scan & Pay',
+    sub: 'UPI QR Code',
+    badge: 'Fastest',
+    icon: QrCode,
+  },
+  {
+    id: 'upi',
+    label: 'UPI',
+    sub: 'GPay, PhonePe, Paytm',
+    isUpiWordmark: true,
+  },
+  {
+    id: 'card',
+    label: 'Cards',
+    sub: 'Credit & Debit',
+    icon: CreditCard,
+    extra: 'cards',
+  },
+  {
+    id: 'netbanking',
+    label: 'Net Banking',
+    sub: 'All Indian Banks',
+    icon: Landmark,
+  },
+  {
+    id: 'wallet',
+    label: 'Wallets',
+    sub: 'Paytm, Amazon Pay',
+    icon: Wallet,
+  },
+];
+
+const POPULAR_BANKS = ['HDFC Bank', 'ICICI Bank', 'State Bank of India', 'Axis Bank', 'Kotak Mahindra'];
+
+const METHOD_DISPLAY_CONFIG = {
+  upi_qr: {
+    blocks: {
+      primary: { name: 'Scan & Pay (UPI QR)', instruments: [{ method: 'upi', flows: ['qr', 'intent', 'collect'] }] },
+      other: {
+        name: 'Other Payment Methods',
+        instruments: [{ method: 'card' }, { method: 'netbanking' }, { method: 'wallet' }],
+      },
+    },
+    sequence: ['block.primary', 'block.other'],
+    preferences: { show_default_blocks: true },
+  },
+  upi: {
+    blocks: {
+      primary: { name: 'Pay via UPI', instruments: [{ method: 'upi' }] },
+      other: {
+        name: 'Other Payment Methods',
+        instruments: [{ method: 'card' }, { method: 'netbanking' }, { method: 'wallet' }],
+      },
+    },
+    sequence: ['block.primary', 'block.other'],
+    preferences: { show_default_blocks: true },
+  },
+  card: {
+    blocks: {
+      primary: { name: 'Credit / Debit Card', instruments: [{ method: 'card' }] },
+      other: {
+        name: 'Other Payment Methods',
+        instruments: [{ method: 'upi' }, { method: 'netbanking' }, { method: 'wallet' }],
+      },
+    },
+    sequence: ['block.primary', 'block.other'],
+    preferences: { show_default_blocks: true },
+  },
+  netbanking: {
+    blocks: {
+      primary: { name: 'Net Banking', instruments: [{ method: 'netbanking' }] },
+      other: {
+        name: 'Other Payment Methods',
+        instruments: [{ method: 'upi' }, { method: 'card' }, { method: 'wallet' }],
+      },
+    },
+    sequence: ['block.primary', 'block.other'],
+    preferences: { show_default_blocks: true },
+  },
+  wallet: {
+    blocks: {
+      primary: { name: 'Wallets', instruments: [{ method: 'wallet' }] },
+      other: {
+        name: 'Other Payment Methods',
+        instruments: [{ method: 'upi' }, { method: 'card' }, { method: 'netbanking' }],
+      },
+    },
+    sequence: ['block.primary', 'block.other'],
+    preferences: { show_default_blocks: true },
+  },
+};
+
+function getApiErrorInfo(err, fallback = 'Something went wrong. Please try again.') {
+  const code = err?.response?.data?.error_code || err?.response?.data?.detail?.error_code;
+  const message =
+    err?.response?.data?.message ||
+    err?.response?.data?.detail?.message ||
+    err?.response?.data?.detail ||
+    err?.message ||
+    fallback;
+  return { code, message };
+}
 
 export default function PricingPage() {
   const { user, updateUser } = useAuth();
   const [plans, setPlans] = useState([]);
+  const [gatewayStatus, setGatewayStatus] = useState(null);
+  const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [activePlan, setActivePlan] = useState('Free');
-  const [upgrading, setUpgrading] = useState(false);
-  const [selectedPlanForCheckout, setSelectedPlanForCheckout] = useState(null);
-  const [paymentMethod, setPaymentMethod] = useState('card');
-  const [cardNumber, setCardNumber] = useState('4242 •••• •••• 4242');
-  const [cardExpiry, setCardExpiry] = useState('12/28');
-  const [cardCvc, setCardCvc] = useState('888');
-  const [cardName, setCardName] = useState(user?.full_name || 'Anshuman Singh');
-  const [upiId, setUpiId] = useState('applicant@okhdfcbank');
-  const [paymentSuccessData, setPaymentSuccessData] = useState(null);
+  const [activePlan, setActivePlan] = useState(user?.subscription_plan || 'Free');
 
-  useEffect(() => {
-    const fetchPlans = async () => {
-      try {
-        const res = await api.get('/subscriptions/plans');
-        setPlans(res.data);
-        if (user?.subscription_plan) {
-          setActivePlan(user.subscription_plan);
-        }
-      } catch (err) {
-        console.error(err);
-      } finally {
-        setLoading(false);
+  // Full-page Checkout State
+  const [selectedPlan, setSelectedPlan] = useState(null);
+  const [paymentMethod, setPaymentMethod] = useState('upi_qr');
+  const [selectedUpiApp, setSelectedUpiApp] = useState('gpay');
+  const [upiId, setUpiId] = useState('');
+  const [showCouponBox, setShowCouponBox] = useState(false);
+  const [couponInput, setCouponInput] = useState('');
+  const [appliedCoupon, setAppliedCoupon] = useState(null);
+  const [couponError, setCouponError] = useState('');
+  const [validatingCoupon, setValidatingCoupon] = useState(false);
+
+  const [processing, setProcessing] = useState(false);
+  const [checkoutError, setCheckoutError] = useState('');
+  const [paymentSuccess, setPaymentSuccess] = useState(null);
+
+  const loadData = useCallback(async () => {
+    try {
+      const [plansData, configData, historyData] = await Promise.all([
+        subscriptionService.getPlans(),
+        subscriptionService.getConfig().catch(() => null),
+        user ? subscriptionService.getHistory().catch(() => []) : Promise.resolve([]),
+      ]);
+      setPlans(Array.isArray(plansData) ? plansData : []);
+      if (configData?.gateway) setGatewayStatus(configData.gateway);
+      setHistory(Array.isArray(historyData) ? historyData : []);
+      if (user?.subscription_plan) {
+        setActivePlan(user.subscription_plan);
       }
-    };
-    fetchPlans();
+    } catch (err) {
+      console.error('Failed to load subscription data:', err);
+    } finally {
+      setLoading(false);
+    }
   }, [user]);
 
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
   const handleOpenCheckout = (plan) => {
-    setSelectedPlanForCheckout(plan);
-    setPaymentSuccessData(null);
+    setSelectedPlan(plan);
+    setPaymentMethod('upi_qr');
+    setSelectedUpiApp('gpay');
+    setUpiId('');
+    setShowCouponBox(false);
+    setCouponInput('');
+    setAppliedCoupon(null);
+    setCouponError('');
+    setCheckoutError('');
+    setPaymentSuccess(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleProcessPayment = async (e) => {
-    e.preventDefault();
-    if (!selectedPlanForCheckout) return;
+  const handleBackToPlans = () => {
+    if (processing) return;
+    setSelectedPlan(null);
+    setPaymentSuccess(null);
+    setCheckoutError('');
+  };
 
-    setUpgrading(true);
+  const handleApplyCoupon = async () => {
+    if (!selectedPlan || !couponInput.trim()) return;
+    setValidatingCoupon(true);
+    setCouponError('');
     try {
-      const res = await api.post('/subscriptions/checkout', {
-        plan_id: selectedPlanForCheckout.id,
-        payment_method: paymentMethod,
-        cardholder_name: cardName,
-        last4: cardNumber.slice(-4) || '4242',
-        upi_id: paymentMethod === 'upi' ? upiId : null
-      });
-
-      const upgradedPlanName = res.data.plan || 'Pro';
-      setActivePlan(upgradedPlanName);
-      if (updateUser) {
-        updateUser({ subscription_plan: upgradedPlanName });
-      }
-
-      setPaymentSuccessData({
-        transaction_id: res.data.transaction_id || `PAY-${Date.now().toString(16).toUpperCase()}`,
-        plan: upgradedPlanName,
-        amount: selectedPlanForCheckout.price
-      });
+      const res = await subscriptionService.validateCoupon(couponInput.trim(), selectedPlan.id);
+      setAppliedCoupon(res);
+      setCheckoutError('');
     } catch (err) {
-      console.error(err);
-      alert('Payment processing failed. Please check your credentials.');
+      setAppliedCoupon(null);
+      setCouponError(getApiErrorInfo(err, 'Invalid or expired coupon code.').message);
     } finally {
-      setUpgrading(false);
+      setValidatingCoupon(false);
     }
   };
 
-  return (
-    <div className="space-y-12 max-w-6xl mx-auto py-4">
-      <div className="text-center max-w-2xl mx-auto space-y-3">
-        <span className="text-xs font-bold uppercase tracking-wider text-[#05603a]">Transparent Career Automation</span>
-        <h2 className="text-3xl sm:text-4xl font-extrabold text-gray-900 tracking-tight">
-          Invest in Your Career Velocity
-        </h2>
-        <p className="text-sm text-gray-600">
-          Scale your opportunity discovery and eliminate repetitive form-filling while keeping sensitive career decisions under your command.
-        </p>
-      </div>
+  const handleRemoveCoupon = () => {
+    setAppliedCoupon(null);
+    setCouponInput('');
+    setCouponError('');
+  };
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-5 sm:gap-8 items-stretch">
-        {plans.map((p) => {
-          const isCurrent = activePlan.toLowerCase() === p.name.toLowerCase().split(' ')[0];
-          return (
-            <div
-              key={p.id}
-              className={`rounded-2xl p-5 sm:p-7 flex flex-col justify-between transition-all bg-white ${
-                p.popular
-                  ? 'border-2 border-[#05603a] shadow-xl relative'
-                  : 'border border-gray-200 shadow-xs'
-              }`}
-            >
-              {p.popular && (
-                <span className="absolute -top-3.5 left-1/2 -translate-x-1/2 px-3.5 py-1 bg-[#05603a] text-white text-[10px] sm:text-[11px] font-black uppercase tracking-wider rounded-full shadow-sm whitespace-nowrap z-10 flex items-center justify-center">
-                  Most Popular Copilot
-                </span>
-              )}
+  const payableInr = appliedCoupon
+    ? appliedCoupon.final_amount_inr
+    : selectedPlan?.price_inr || 0;
+  const discountInr = appliedCoupon ? appliedCoupon.discount_inr : 0;
+  const isFreeByCoupon = Boolean(appliedCoupon?.is_free_with_coupon && payableInr === 0);
+  const selectedUpiAppObj = UPI_APPS.find((a) => a.id === selectedUpiApp) || UPI_APPS[0];
+  const gatewayUnconfigured = gatewayStatus?.mode === 'unconfigured';
 
-              <div>
-                <div className="flex items-center justify-between">
-                  <h3 className="text-lg font-bold text-gray-900">{p.name}</h3>
-                </div>
-                <p className="text-xs text-gray-500 mt-1 leading-relaxed">{p.description}</p>
+  const handleStartPayment = async (e) => {
+    e.preventDefault();
+    if (!selectedPlan || processing) return;
 
-                <div className="mt-5 mb-6">
-                  <span className="text-4xl font-extrabold text-gray-900">{p.price}</span>
-                  <span className="text-xs text-gray-500 font-medium ml-1">/ {p.period}</span>
-                </div>
+    setCheckoutError('');
+    setProcessing(true);
 
-                <ul className="space-y-3 text-xs text-gray-700">
-                  {p.features.map((feat, idx) => (
-                    <li key={idx} className="flex items-start gap-2.5">
-                      <Check className="w-4 h-4 text-[#05603a] shrink-0" />
-                      <span>{feat}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
+    try {
+      // Send clean method ID (backend accepts upi_qr, upi, card, netbanking, wallet)
+      const orderRes = await subscriptionService.createOrder({
+        planId: selectedPlan.id,
+        couponCode: appliedCoupon?.code || null,
+        paymentMethod,
+        upiApp: paymentMethod === 'upi' ? selectedUpiApp : paymentMethod === 'upi_qr' ? 'qr' : null,
+        upiId: paymentMethod === 'upi' && upiId.trim() ? upiId.trim() : null,
+      });
 
-              <div className="mt-8 pt-4 border-t border-gray-100">
-                <button
-                  onClick={() => handleOpenCheckout(p)}
-                  disabled={upgrading || isCurrent}
-                  className={`w-full py-3 rounded-xl text-xs font-bold shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer ${
-                    p.popular
-                      ? 'bg-[#05603a] hover:bg-[#034a27] text-white'
-                      : 'bg-gray-50 hover:bg-gray-100 text-gray-800 border border-gray-200'
-                  } disabled:opacity-50 disabled:cursor-not-allowed`}
-                >
-                  <span>{isCurrent ? 'Current Active Plan' : `Upgrade to ${p.name}`}</span>
-                  {!isCurrent && <ArrowRight className="w-3.5 h-3.5" />}
-                </button>
-              </div>
+      if (orderRes.activated_by_coupon) {
+        const nextPlan = orderRes.plan || selectedPlan.plan_name;
+        setActivePlan(nextPlan);
+        if (updateUser) {
+          updateUser({
+            subscription_plan: nextPlan,
+            subscription_status: 'active',
+            subscription_expires_at: orderRes.receipt?.subscription_expires_at,
+          });
+        }
+        setPaymentSuccess(orderRes.receipt);
+        loadData();
+        setProcessing(false);
+        return;
+      }
+
+      const sdkLoaded = await loadRazorpayScript();
+      if (!sdkLoaded || !window.Razorpay) {
+        throw new Error('Could not load the payment window. Please check your connection and try again.');
+      }
+
+      const rzpMethod = paymentMethod === 'upi_qr' ? 'upi' : paymentMethod;
+      const options = {
+        key: orderRes.key_id,
+        amount: orderRes.amount_paise,
+        currency: 'INR',
+        name: 'ApplyZen',
+        description: `${orderRes.plan_display_name} — 30 days`,
+        order_id: orderRes.order_id,
+        prefill: {
+          name: orderRes.prefill?.name || user?.full_name || '',
+          email: orderRes.prefill?.email || user?.email || '',
+          contact: orderRes.prefill?.contact || '',
+          ...(paymentMethod === 'upi' && orderRes.prefill?.vpa
+            ? { method: 'upi', vpa: orderRes.prefill.vpa }
+            : { method: rzpMethod }),
+        },
+        notes: {
+          plan_id: orderRes.plan_id,
+          coupon_code: orderRes.coupon_code || '',
+          payment_preference: paymentMethod,
+          upi_app: orderRes.upi_app || '',
+        },
+        config: {
+          display: METHOD_DISPLAY_CONFIG[paymentMethod] || METHOD_DISPLAY_CONFIG.upi_qr,
+        },
+        theme: { color: '#05603a' },
+        modal: {
+          ondismiss: () => {
+            setProcessing(false);
+            setCheckoutError('Payment was cancelled before completion.');
+          },
+        },
+        handler: async (rzpResponse) => {
+          try {
+            const verifyRes = await subscriptionService.verifyPayment({
+              razorpay_order_id: rzpResponse.razorpay_order_id,
+              razorpay_payment_id: rzpResponse.razorpay_payment_id,
+              razorpay_signature: rzpResponse.razorpay_signature,
+            });
+            const nextPlan = verifyRes.plan || orderRes.plan_name;
+            setActivePlan(nextPlan);
+            if (updateUser) {
+              updateUser({
+                subscription_plan: nextPlan,
+                subscription_status: 'active',
+                subscription_expires_at: verifyRes.subscription_expires_at,
+              });
+            }
+            setPaymentSuccess(verifyRes.receipt);
+            loadData();
+          } catch (verifyErr) {
+            setCheckoutError(
+              getApiErrorInfo(
+                verifyErr,
+                'Could not confirm payment yet. If the amount was debited, your plan will activate automatically shortly.'
+              ).message
+            );
+          } finally {
+            setProcessing(false);
+          }
+        },
+      };
+
+      const rzp = new window.Razorpay(options);
+      rzp.on('payment.failed', (failResp) => {
+        setProcessing(false);
+        setCheckoutError(
+          failResp?.error?.description ||
+            failResp?.error?.reason ||
+            'Payment failed. Please try again or choose another method.'
+        );
+      });
+      rzp.open();
+    } catch (err) {
+      setProcessing(false);
+      const { code, message } = getApiErrorInfo(err, 'Unable to start payment. Please try again.');
+      if (code === 'PAYMENT_GATEWAY_NOT_CONFIGURED' && !user?.is_admin) {
+        setCheckoutError('Online payments are currently unavailable. Please try again shortly or apply a coupon code.');
+      } else {
+        setCheckoutError(message);
+      }
+    }
+  };
+
+  const formatDate = (iso) => {
+    if (!iso) return '—';
+    try {
+      return new Date(iso).toLocaleDateString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+      });
+    } catch {
+      return iso;
+    }
+  };
+
+  /* ===================================================================== */
+  /* FULL-PAGE CHECKOUT VIEW (Matches reference layout in ApplyZen Emerald) */
+  /* ===================================================================== */
+  if (selectedPlan) {
+    if (paymentSuccess) {
+      return (
+        <div className="max-w-lg mx-auto py-8 sm:py-12">
+          <div className="bg-white dark:bg-[#111827] rounded-3xl border border-emerald-200 dark:border-emerald-900/60 shadow-xl p-8 sm:p-10 text-center space-y-5">
+            <div className="w-16 h-16 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-[#05603a] dark:text-emerald-400 flex items-center justify-center mx-auto ring-8 ring-emerald-50/60 dark:ring-emerald-950/30">
+              <CheckCircle2 className="w-9 h-9" />
             </div>
-          );
-        })}
-      </div>
+            <div className="space-y-1.5">
+              <span className="inline-block px-3 py-0.5 rounded-full bg-[#e6f4ea] text-[#05603a] text-[11px] font-bold uppercase tracking-wider">
+                Plan Activated
+              </span>
+              <h2 className="text-2xl font-bold text-gray-900 dark:text-white">Payment Successful!</h2>
+              <p className="text-xs text-gray-500 dark:text-gray-400">
+                Your <strong className="text-gray-800 dark:text-gray-200">{paymentSuccess.plan_display_name || paymentSuccess.plan}</strong> plan is active until{' '}
+                <strong className="text-gray-800 dark:text-gray-200">{formatDate(paymentSuccess.subscription_expires_at)}</strong>.
+              </p>
+            </div>
 
-      {/* Payment Checkout Modal */}
-      {selectedPlanForCheckout && (
-        <div className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 sm:p-7 space-y-5 shadow-2xl border border-gray-200">
-            {paymentSuccessData ? (
-              /* Success Receipt View */
-              <div className="text-center py-4 space-y-4">
-                <div className="w-16 h-16 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto text-2xl font-bold animate-bounce">
-                  ✓
-                </div>
-                <div>
-                  <span className="text-[11px] font-black uppercase tracking-wider bg-emerald-600 text-white px-2.5 py-0.5 rounded-full">
-                    PRO COPILOT ACTIVATED
+            <div className="rounded-2xl border border-gray-200 dark:border-gray-800 bg-gray-50/70 dark:bg-gray-900/50 divide-y divide-gray-200/70 dark:divide-gray-800 text-left text-xs">
+              <div className="px-4 py-3 flex justify-between gap-4">
+                <span className="text-gray-500">Amount paid</span>
+                <span className="font-bold text-[#05603a] dark:text-emerald-400">
+                  {paymentSuccess.amount_formatted || formatINR(paymentSuccess.amount)}
+                </span>
+              </div>
+              <div className="px-4 py-3 flex justify-between gap-4">
+                <span className="text-gray-500">Payment ID</span>
+                <span className="font-mono text-[11px] text-gray-800 dark:text-gray-200 break-all">
+                  {paymentSuccess.transaction_id}
+                </span>
+              </div>
+              <div className="px-4 py-3 flex justify-between gap-4">
+                <span className="text-gray-500">Billing Account</span>
+                <span className="text-gray-800 dark:text-gray-200 truncate">{user?.email}</span>
+              </div>
+              {paymentSuccess.coupon_code && (
+                <div className="px-4 py-3 flex justify-between gap-4">
+                  <span className="text-gray-500">Coupon applied</span>
+                  <span className="font-semibold text-[#05603a]">
+                    {paymentSuccess.coupon_code} (-{formatINR(paymentSuccess.discount_inr)})
                   </span>
-                  <h3 className="text-xl font-bold text-gray-900 mt-2">Payment Successful!</h3>
-                  <p className="text-xs text-gray-500 mt-1">
-                    Your account has been upgraded to {paymentSuccessData.plan} Plan. Unlimited job opportunity detection and zero-hallucination form filling are now live.
+                </div>
+              )}
+            </div>
+
+            <button
+              onClick={handleBackToPlans}
+              className="w-full py-3 rounded-xl bg-gradient-to-r from-[#05603a] to-[#0a8f58] hover:from-[#044f2f] hover:to-[#077647] text-white text-sm font-semibold shadow-sm transition-all cursor-pointer"
+            >
+              Back to Plans
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className="max-w-5xl mx-auto space-y-5 pb-10">
+        {/* Back link */}
+        <button
+          type="button"
+          onClick={handleBackToPlans}
+          disabled={processing}
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-600 dark:text-gray-400 hover:text-[#05603a] dark:hover:text-emerald-400 transition-colors cursor-pointer disabled:opacity-50"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>Back to Plans</span>
+        </button>
+
+        <form onSubmit={handleStartPayment} className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* LEFT COLUMN (Banner + Payment Methods + Coupon + CTA) */}
+          <div className="lg:col-span-8 space-y-5">
+            {/* Hero Banner */}
+            <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#e6f4ea] via-[#f0faf3] to-[#f8fdf9] dark:from-emerald-950/70 dark:via-[#111827] dark:to-[#111827] border border-emerald-200/80 dark:border-emerald-900/60 px-5 sm:px-7 py-5 flex flex-wrap items-center justify-between gap-4 shadow-2xs">
+              <div className="flex items-center gap-4 min-w-0">
+                <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#05603a] to-[#0ea366] text-white flex items-center justify-center shadow-md shadow-emerald-900/20 shrink-0">
+                  <CreditCard className="w-6 h-6" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-xl sm:text-2xl font-extrabold text-gray-900 dark:text-white tracking-tight">
+                    Secure Payment
+                  </h2>
+                  <p className="text-xs sm:text-sm text-gray-600 dark:text-gray-400 mt-0.5">
+                    Complete your purchase to unlock {selectedPlan.name} features
                   </p>
                 </div>
-
-                <div className="p-4 rounded-xl bg-gray-50 border border-gray-200 text-left text-xs space-y-2">
-                  <div className="flex justify-between">
-                    <span className="text-gray-500">Transaction ID:</span>
-                    <span className="font-mono font-bold text-gray-900">{paymentSuccessData.transaction_id}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-gray-500">Amount Charged:</span>
-                    <span className="font-bold text-emerald-800">{paymentSuccessData.amount}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-gray-500">Billing Profile:</span>
-                    <span className="text-gray-700">{user?.email}</span>
-                  </div>
-                </div>
-
-                <button
-                  onClick={() => {
-                    setSelectedPlanForCheckout(null);
-                    setPaymentSuccessData(null);
-                  }}
-                  className="w-full py-3 rounded-xl bg-[#05603a] hover:bg-[#034a27] text-white text-xs font-bold transition-colors cursor-pointer"
-                >
-                  Return to Dashboard
-                </button>
               </div>
-            ) : (
-              /* Checkout & Card Entry View */
-              <div className="space-y-4">
-                <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-                  <div>
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">Checkout & Upgrade</span>
-                    <h3 className="text-lg font-bold text-gray-900">{selectedPlanForCheckout.name}</h3>
-                  </div>
-                  <button
-                    onClick={() => setSelectedPlanForCheckout(null)}
-                    className="text-gray-400 hover:text-gray-600 text-sm font-bold p-1 cursor-pointer"
-                  >
-                    ✕
-                  </button>
-                </div>
 
-                {/* Plan Summary Strip */}
-                <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 flex items-center justify-between">
-                  <div>
-                    <p className="text-xs font-bold text-emerald-950">Subscription Total</p>
-                    <p className="text-[11px] text-emerald-700">Renews monthly • Cancel anytime</p>
-                  </div>
-                  <div className="text-right">
-                    <span className="text-2xl font-black text-[#05603a]">{selectedPlanForCheckout.price}</span>
-                    <span className="text-xs text-gray-500">/mo</span>
-                  </div>
-                </div>
+              <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/90 dark:bg-gray-800 border border-emerald-200/80 dark:border-gray-700 text-xs font-semibold text-gray-700 dark:text-gray-200 shadow-2xs shrink-0">
+                <Lock className="w-3.5 h-3.5 text-[#05603a] dark:text-emerald-400" />
+                <span>256-bit SSL Secured</span>
+              </span>
+            </div>
 
-                {/* Payment Method Selector */}
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 mb-2">Select Payment Method</label>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setPaymentMethod('card')}
-                      className={`p-2.5 rounded-xl text-xs font-bold border flex items-center justify-center gap-2 cursor-pointer transition-all ${
-                        paymentMethod === 'card'
-                          ? 'border-emerald-600 bg-emerald-50 text-emerald-900'
-                          : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50'
-                      }`}
-                    >
-                      <span>💳 Credit / Debit Card</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPaymentMethod('upi')}
-                      className={`p-2.5 rounded-xl text-xs font-bold border flex items-center justify-center gap-2 cursor-pointer transition-all ${
-                        paymentMethod === 'upi'
-                          ? 'border-emerald-600 bg-emerald-50 text-emerald-900'
-                          : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50'
-                      }`}
-                    >
-                      <span>⚡ UPI / Razorpay</span>
-                    </button>
+            {/* Main White Checkout Card */}
+            <div className="bg-white dark:bg-[#111827] rounded-2xl border border-gray-200/90 dark:border-gray-800 shadow-sm p-5 sm:p-6 space-y-6">
+              {/* STEP 1: Payment Method */}
+              {!isFreeByCoupon && (
+                <div className="space-y-4">
+                  <div className="flex items-center gap-2.5">
+                    <span className="w-6 h-6 rounded-full bg-[#05603a] text-white text-xs font-bold flex items-center justify-center shrink-0">
+                      1
+                    </span>
+                    <h3 className="text-sm sm:text-base font-bold text-gray-900 dark:text-white">
+                      Payment Method
+                    </h3>
                   </div>
-                </div>
 
-                <form onSubmit={handleProcessPayment} className="space-y-3.5">
-                  {paymentMethod === 'card' ? (
-                    <>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-gray-700 mb-1">Cardholder Name</label>
-                        <input
-                          type="text"
-                          required
-                          value={cardName}
-                          onChange={(e) => setCardName(e.target.value)}
-                          className="w-full text-xs bg-gray-50 p-2.5 rounded-lg border border-gray-200 focus:outline-none focus:border-[#05603a]"
-                        />
+                  {/* Clean Tile Grid — Scan & Pay FIRST, International removed */}
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                    {PAYMENT_TILES.map((tile) => {
+                      const Icon = tile.icon;
+                      const active = paymentMethod === tile.id;
+                      return (
+                        <button
+                          key={tile.id}
+                          type="button"
+                          onClick={() => setPaymentMethod(tile.id)}
+                          className={`relative rounded-xl border p-4 flex flex-col items-center justify-center text-center transition-all cursor-pointer min-h-[108px] ${
+                            active
+                              ? 'border-[#05603a] bg-[#f2fbf5] dark:bg-emerald-950/35 ring-2 ring-[#05603a]/20 shadow-xs'
+                              : 'border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900/40 hover:border-emerald-300 dark:hover:border-emerald-700 hover:bg-gray-50/70'
+                          }`}
+                        >
+                          {/* Popular/Fastest pill */}
+                          {tile.badge && (
+                            <span className="absolute -top-2.5 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-full bg-[#05603a] text-white text-[10px] font-bold tracking-wide whitespace-nowrap shadow-xs">
+                              {tile.badge}
+                            </span>
+                          )}
+
+                          {/* Selected checkmark */}
+                          {active && (
+                            <span className="absolute top-2 right-2 w-5 h-5 rounded-full bg-[#05603a] text-white flex items-center justify-center shadow-2xs">
+                              <Check className="w-3 h-3 stroke-[3]" />
+                            </span>
+                          )}
+
+                          <div className="mb-2 flex items-center justify-center h-7">
+                            {tile.isUpiWordmark ? (
+                              <UpiWordmark />
+                            ) : (
+                              <Icon
+                                className={`w-6 h-6 ${
+                                  active
+                                    ? 'text-[#05603a] dark:text-emerald-400'
+                                    : 'text-[#0a7a4b] dark:text-emerald-500'
+                                }`}
+                              />
+                            )}
+                          </div>
+
+                          <span className="text-xs sm:text-[13px] font-bold text-gray-900 dark:text-white leading-tight">
+                            {tile.label}
+                          </span>
+                          <span className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5 leading-snug">
+                            {tile.sub}
+                          </span>
+
+                          {tile.extra === 'cards' && <CardBrandMarks />}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Subtle Contextual Details Panel */}
+                  <div className="rounded-xl bg-[#f7faf8] dark:bg-gray-900/60 border border-emerald-100 dark:border-gray-800 p-4">
+                    {paymentMethod === 'upi_qr' && (
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="flex items-start gap-3">
+                          <div className="w-10 h-10 rounded-xl bg-white dark:bg-gray-800 border border-emerald-200 dark:border-gray-700 flex items-center justify-center shrink-0">
+                            <QrCode className="w-5 h-5 text-[#05603a] dark:text-emerald-400" />
+                          </div>
+                          <div>
+                            <p className="text-xs font-bold text-gray-900 dark:text-white">
+                              Instant QR Code Checkout
+                            </p>
+                            <p className="text-[11.5px] text-gray-500 dark:text-gray-400 mt-0.5 leading-relaxed">
+                              Click Proceed to Pay to open your live UPI QR code and scan with any app below.
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {UPI_APPS.slice(0, 5).map((app) => (
+                            <span
+                              key={app.id}
+                              title={app.name}
+                              className="w-7 h-7 rounded-full bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 flex items-center justify-center shadow-2xs"
+                            >
+                              <UpiAppLogo id={app.id} className="w-4 h-4" />
+                            </span>
+                          ))}
+                        </div>
                       </div>
+                    )}
 
-                      <div>
-                        <label className="block text-[11px] font-semibold text-gray-700 mb-1">Card Number</label>
-                        <input
-                          type="text"
-                          required
-                          value={cardNumber}
-                          onChange={(e) => setCardNumber(e.target.value)}
-                          className="w-full text-xs font-mono bg-gray-50 p-2.5 rounded-lg border border-gray-200 focus:outline-none focus:border-[#05603a]"
-                        />
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-3">
+                    {paymentMethod === 'upi' && (
+                      <div className="space-y-3">
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                          {UPI_APPS.map((app) => {
+                            const appActive = selectedUpiApp === app.id;
+                            return (
+                              <button
+                                key={app.id}
+                                type="button"
+                                onClick={() => setSelectedUpiApp(app.id)}
+                                className={`px-3 py-2.5 rounded-lg border bg-white dark:bg-gray-800 flex items-center gap-2 transition-all cursor-pointer ${
+                                  appActive
+                                    ? 'border-[#05603a] ring-1 ring-[#05603a] text-gray-900 dark:text-white shadow-2xs'
+                                    : 'border-gray-200 dark:border-gray-700 hover:border-emerald-300 text-gray-700 dark:text-gray-200'
+                                }`}
+                              >
+                                <UpiAppLogo id={app.id} />
+                                <span className="text-xs font-medium truncate">{app.name}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
                         <div>
-                          <label className="block text-[11px] font-semibold text-gray-700 mb-1">Expiration (MM/YY)</label>
+                          <label className="block text-[11px] font-semibold text-gray-600 dark:text-gray-400 mb-1">
+                            UPI ID <span className="font-normal text-gray-400">(optional)</span>
+                          </label>
                           <input
                             type="text"
-                            required
-                            value={cardExpiry}
-                            onChange={(e) => setCardExpiry(e.target.value)}
-                            className="w-full text-xs font-mono bg-gray-50 p-2.5 rounded-lg border border-gray-200 focus:outline-none focus:border-[#05603a]"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[11px] font-semibold text-gray-700 mb-1">CVC / CVV</label>
-                          <input
-                            type="password"
-                            maxLength="4"
-                            required
-                            value={cardCvc}
-                            onChange={(e) => setCardCvc(e.target.value)}
-                            className="w-full text-xs font-mono bg-gray-50 p-2.5 rounded-lg border border-gray-200 focus:outline-none focus:border-[#05603a]"
+                            value={upiId}
+                            onChange={(e) => setUpiId(e.target.value)}
+                            placeholder={selectedUpiAppObj.hint}
+                            className="w-full text-xs bg-white dark:bg-gray-800 px-3 py-2.5 rounded-lg border border-gray-200 dark:border-gray-700 focus:outline-none focus:border-[#05603a] focus:ring-1 focus:ring-[#05603a]"
                           />
                         </div>
                       </div>
-                    </>
-                  ) : (
-                    <div>
-                      <label className="block text-[11px] font-semibold text-gray-700 mb-1">Virtual Payment Address (VPA / UPI ID)</label>
-                      <input
-                        type="text"
-                        required
-                        placeholder="yourname@okaxis or mobile@upi"
-                        value={upiId}
-                        onChange={(e) => setUpiId(e.target.value)}
-                        className="w-full text-xs font-mono bg-gray-50 p-2.5 rounded-lg border border-gray-200 focus:outline-none focus:border-[#05603a]"
-                      />
-                      <p className="text-[10px] text-gray-400 mt-1">Accepts Google Pay, PhonePe, Paytm, and BHIM UPI.</p>
-                    </div>
-                  )}
+                    )}
 
-                  <div className="pt-3 border-t border-gray-100 flex items-center justify-between text-[11px] text-gray-500">
-                    <span className="flex items-center gap-1">🔒 256-bit Bank Grade Encryption</span>
-                    <span>Instant Activation</span>
+                    {paymentMethod === 'card' && (
+                      <div className="flex items-center gap-3 text-xs text-gray-600 dark:text-gray-400">
+                        <CreditCard className="w-5 h-5 text-[#05603a] dark:text-emerald-400 shrink-0" />
+                        <span>
+                          Supports all Indian Debit &amp; Credit cards (Visa, Mastercard, RuPay). Card details are entered securely inside the Razorpay window.
+                        </span>
+                      </div>
+                    )}
+
+                    {paymentMethod === 'netbanking' && (
+                      <div className="space-y-2">
+                        <p className="text-xs font-semibold text-gray-800 dark:text-gray-200">
+                          Choose from 50+ Indian banks in the next step:
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {POPULAR_BANKS.map((bank) => (
+                            <span
+                              key={bank}
+                              className="px-2.5 py-1 rounded-md bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-[11px] font-medium text-gray-700 dark:text-gray-300"
+                            >
+                              {bank}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {paymentMethod === 'wallet' && (
+                      <div className="flex items-center gap-3 text-xs text-gray-600 dark:text-gray-400">
+                        <Wallet className="w-5 h-5 text-[#05603a] dark:text-emerald-400 shrink-0" />
+                        <span>
+                          Pay directly with Paytm, Amazon Pay, Mobikwik, Freecharge, and other supported Indian wallets.
+                        </span>
+                      </div>
+                    )}
                   </div>
+                </div>
+              )}
 
-                  <div className="flex items-center gap-2.5 pt-2">
+              {/* Free by Coupon Confirmation */}
+              {isFreeByCoupon && (
+                <div className="p-4 rounded-xl bg-[#e6f4ea] border border-emerald-300 flex items-start gap-3">
+                  <CheckCircle2 className="w-5 h-5 text-[#05603a] shrink-0 mt-0.5" />
+                  <div className="text-xs text-emerald-950 space-y-0.5">
+                    <p className="font-bold">100% discount applied with {appliedCoupon.code}</p>
+                    <p className="text-emerald-800">
+                      No payment is required. Click below to activate {selectedPlan.name} immediately for 30 days.
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* STEP 2: Additional Details / Coupon Code Accordion */}
+              <div className="space-y-3 pt-1">
+                <div className="flex items-center gap-2.5">
+                  <span className="w-6 h-6 rounded-full bg-[#05603a] text-white text-xs font-bold flex items-center justify-center shrink-0">
+                    {isFreeByCoupon ? '1' : '2'}
+                  </span>
+                  <h3 className="text-sm sm:text-base font-bold text-gray-900 dark:text-white">
+                    Additional Details
+                  </h3>
+                </div>
+
+                {appliedCoupon ? (
+                  <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-[#e6f4ea] dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 text-xs">
+                    <div className="flex items-center gap-2.5 text-emerald-950 dark:text-emerald-200">
+                      <Tag className="w-4 h-4 text-[#05603a] dark:text-emerald-400 shrink-0" />
+                      <span>
+                        Coupon <strong className="font-mono">{appliedCoupon.code}</strong> applied — saving{' '}
+                        <strong>{formatINR(discountInr)}</strong>
+                      </span>
+                    </div>
                     <button
                       type="button"
-                      onClick={() => setSelectedPlanForCheckout(null)}
-                      className="w-24 sm:w-28 py-2.5 rounded-xl border border-gray-200 text-xs font-semibold text-gray-700 hover:bg-gray-50 cursor-pointer shrink-0 transition-colors"
+                      onClick={handleRemoveCoupon}
+                      className="inline-flex items-center gap-1 text-emerald-800 dark:text-emerald-300 hover:text-red-600 font-semibold cursor-pointer"
                     >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={upgrading}
-                      className="flex-1 py-2.5 px-3 sm:px-4 rounded-xl bg-[#05603a] hover:bg-[#034a27] text-white text-xs font-bold transition-all shadow-xs disabled:opacity-50 cursor-pointer whitespace-nowrap flex items-center justify-center gap-1.5"
-                    >
-                      <span>{upgrading ? 'Processing Payment...' : `Pay ${selectedPlanForCheckout.price} & Upgrade`}</span>
-                      {!upgrading && <ArrowRight className="w-3.5 h-3.5 shrink-0" />}
+                      <X className="w-3.5 h-3.5" />
+                      Remove
                     </button>
                   </div>
-                </form>
+                ) : (
+                  <div className="rounded-xl border border-gray-200 dark:border-gray-700 overflow-hidden bg-gray-50/40 dark:bg-gray-900/30">
+                    <button
+                      type="button"
+                      onClick={() => setShowCouponBox((prev) => !prev)}
+                      className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2.5 text-xs sm:text-[13px] font-medium text-gray-800 dark:text-gray-200">
+                        <Tag className="w-4 h-4 text-[#05603a] dark:text-emerald-400 shrink-0" />
+                        <span>Have a Coupon Code?</span>
+                      </div>
+                      <span className="inline-flex items-center gap-1 text-xs font-bold text-[#05603a] dark:text-emerald-400">
+                        <span>Apply</span>
+                        <ChevronDown
+                          className={`w-4 h-4 transition-transform duration-200 ${showCouponBox ? 'rotate-180' : ''}`}
+                        />
+                      </span>
+                    </button>
+
+                    {showCouponBox && (
+                      <div className="px-4 pb-4 pt-1 space-y-2 border-t border-gray-200/70 dark:border-gray-700 bg-white dark:bg-[#111827]">
+                        <div className="flex gap-2 pt-2">
+                          <input
+                            type="text"
+                            value={couponInput}
+                            onChange={(e) => {
+                              setCouponInput(e.target.value.toUpperCase());
+                              if (couponError) setCouponError('');
+                            }}
+                            placeholder="Enter coupon code"
+                            autoFocus
+                            className="min-w-0 flex-1 text-xs font-mono uppercase bg-gray-50 dark:bg-gray-800 px-3.5 py-2.5 rounded-lg border border-gray-200 dark:border-gray-700 focus:outline-none focus:border-[#05603a] focus:ring-1 focus:ring-[#05603a]"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleApplyCoupon}
+                            disabled={validatingCoupon || !couponInput.trim()}
+                            className="px-5 py-2.5 rounded-lg bg-[#05603a] hover:bg-[#044f2f] text-white text-xs font-bold disabled:opacity-40 cursor-pointer shrink-0 transition-colors"
+                          >
+                            {validatingCoupon ? 'Checking...' : 'Apply'}
+                          </button>
+                        </div>
+                        {couponError && (
+                          <p className="text-[11px] text-red-600 flex items-center gap-1">
+                            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                            <span>{couponError}</span>
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
-            )}
+
+              {/* Gateway Unconfigured Notice */}
+              {gatewayUnconfigured && !isFreeByCoupon && !checkoutError && (
+                <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900 flex items-start gap-2.5 text-xs text-amber-800 dark:text-amber-300">
+                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <span>
+                    {user?.is_admin
+                      ? 'Gateway keys not configured yet. Add RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in backend/.env to accept payments.'
+                      : 'Online payments are temporarily unavailable. Please try again shortly.'}
+                  </span>
+                </div>
+              )}
+
+              {/* Error Banner */}
+              {checkoutError && (
+                <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 flex items-start gap-2.5 text-xs text-red-700 dark:text-red-300">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{checkoutError}</span>
+                </div>
+              )}
+
+              {/* Primary Gradient CTA Button */}
+              <div className="space-y-2.5 pt-1">
+                <button
+                  type="submit"
+                  disabled={processing || (gatewayUnconfigured && !isFreeByCoupon)}
+                  className="w-full py-3.5 px-6 rounded-xl bg-gradient-to-r from-[#05603a] via-[#04784a] to-[#0c935a] hover:from-[#044f2f] hover:via-[#05603a] hover:to-[#087c4b] text-white text-sm sm:text-base font-bold shadow-lg shadow-emerald-900/20 transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer flex items-center justify-center gap-2"
+                >
+                  {processing ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Processing...</span>
+                    </>
+                  ) : isFreeByCoupon ? (
+                    <>
+                      <span>Activate {selectedPlan.name} Free</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </>
+                  ) : (
+                    <>
+                      <Lock className="w-4 h-4" />
+                      <span>Proceed to Pay {formatINR(payableInr)}</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </>
+                  )}
+                </button>
+
+                <p className="text-center text-xs text-gray-500 dark:text-gray-400 flex items-center justify-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-[#05603a] dark:text-emerald-400" />
+                  <span>Your payment is secure and encrypted</span>
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* RIGHT COLUMN: Sticky Order Summary Card */}
+          <aside className="lg:col-span-4 lg:sticky lg:top-24 rounded-2xl bg-gradient-to-b from-[#e8f6ec] via-[#f2faf4] to-white dark:from-emerald-950/60 dark:via-[#111827] dark:to-[#111827] border border-emerald-200/90 dark:border-emerald-900/60 p-5 sm:p-6 shadow-sm space-y-5">
+            {/* Header */}
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-amber-100/90 dark:bg-amber-900/40 text-amber-500 flex items-center justify-center shrink-0">
+                <Crown className="w-5 h-5 fill-amber-400 text-amber-500" />
+              </div>
+              <div>
+                <h3 className="text-base font-extrabold text-gray-900 dark:text-white leading-tight">
+                  Order Summary
+                </h3>
+                <p className="text-[11.5px] text-gray-500 dark:text-gray-400">
+                  Upgrade to {selectedPlan.name}
+                </p>
+              </div>
+            </div>
+
+            {/* White Inner Plan Card */}
+            <div className="bg-white dark:bg-gray-900/70 rounded-xl border border-emerald-100 dark:border-gray-800 p-4 flex items-center gap-3.5 shadow-2xs">
+              <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-[#05603a] to-[#0ea366] text-white flex items-center justify-center shrink-0 shadow-sm">
+                <Crown className="w-6 h-6" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-gray-900 dark:text-white truncate">
+                  {selectedPlan.name}
+                </p>
+                <p className="text-[11px] text-gray-500 dark:text-gray-400">Monthly Plan (30 days)</p>
+                <p className="text-xl font-extrabold text-gray-900 dark:text-white mt-0.5 tracking-tight">
+                  {formatINR(selectedPlan.price_inr)}{' '}
+                  <span className="text-xs font-medium text-gray-500">/ month</span>
+                </p>
+              </div>
+            </div>
+
+            {/* Accurate Price Breakdown */}
+            <div className="space-y-2.5 text-xs">
+              <div className="flex items-center justify-between text-gray-600 dark:text-gray-400">
+                <span>Subtotal</span>
+                <span className="font-semibold text-gray-900 dark:text-white">
+                  {formatINR(selectedPlan.price_inr)}
+                </span>
+              </div>
+              {appliedCoupon && (
+                <div className="flex items-center justify-between text-[#05603a] dark:text-emerald-400 font-semibold">
+                  <span>Discount ({appliedCoupon.code})</span>
+                  <span>-{formatINR(discountInr)}</span>
+                </div>
+              )}
+              <div className="flex items-center justify-between text-gray-600 dark:text-gray-400">
+                <span>Taxes &amp; Fees</span>
+                <span className="font-medium text-emerald-700 dark:text-emerald-400">Included</span>
+              </div>
+
+              <div className="pt-3 border-t border-emerald-200/80 dark:border-gray-800 flex items-center justify-between">
+                <span className="text-sm font-bold text-gray-900 dark:text-white">Total Amount</span>
+                <span className="text-2xl font-extrabold text-[#05603a] dark:text-emerald-400 tracking-tight">
+                  {formatINR(payableInr)}
+                </span>
+              </div>
+            </div>
+
+            {/* Benefits */}
+            <ul className="space-y-2.5 pt-2 border-t border-emerald-100 dark:border-gray-800 text-xs text-gray-700 dark:text-gray-300">
+              <li className="flex items-center gap-2.5">
+                <Zap className="w-4 h-4 text-[#05603a] dark:text-emerald-400 shrink-0" />
+                <span>Unlock Premium Features</span>
+              </li>
+              <li className="flex items-center gap-2.5">
+                <Rocket className="w-4 h-4 text-[#05603a] dark:text-emerald-400 shrink-0" />
+                <span>Unlimited Opportunity Matches</span>
+              </li>
+              <li className="flex items-center gap-2.5">
+                <Sparkles className="w-4 h-4 text-[#05603a] dark:text-emerald-400 shrink-0" />
+                <span>AI-Powered Career Tools</span>
+              </li>
+              <li className="flex items-center gap-2.5">
+                <Headphones className="w-4 h-4 text-[#05603a] dark:text-emerald-400 shrink-0" />
+                <span>Priority Support</span>
+              </li>
+            </ul>
+
+            {/* Bottom Encouragement Card */}
+            <div className="rounded-xl bg-[#e6f4ea] dark:bg-emerald-950/50 border border-emerald-200/80 dark:border-emerald-900/60 px-4 py-3 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="w-8 h-8 rounded-lg bg-white dark:bg-gray-800 text-[#05603a] dark:text-emerald-400 flex items-center justify-center shrink-0 shadow-2xs">
+                  <Rocket className="w-4 h-4" />
+                </span>
+                <p className="text-xs font-bold text-emerald-950 dark:text-emerald-100 leading-snug">
+                  Take your career to the next level!
+                </p>
+              </div>
+              <ArrowRight className="w-4 h-4 text-[#05603a] dark:text-emerald-400 shrink-0" />
+            </div>
+          </aside>
+        </form>
+      </div>
+    );
+  }
+
+  /* ===================================================================== */
+  /* PLANS SELECTION VIEW                                                   */
+  /* ===================================================================== */
+  return (
+    <div className="space-y-10 max-w-6xl mx-auto py-4">
+      <div className="text-center max-w-2xl mx-auto space-y-2.5">
+        <p className="text-xs font-semibold uppercase tracking-widest text-[#05603a]">Pricing &amp; Plans</p>
+        <h2 className="text-3xl sm:text-4xl font-bold text-gray-900 dark:text-white tracking-tight">
+          Simple, transparent pricing
+        </h2>
+        <p className="text-sm text-gray-500 dark:text-gray-400">
+          Choose the plan that fits your job search. Pay easily in INR with Scan &amp; Pay QR, UPI, cards, net banking, or wallets.
+        </p>
+
+        {user?.is_admin && (
+          <div className="pt-2">
+            <Link
+              to="/admin/coupons"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-white dark:bg-gray-800 hover:bg-gray-50 border border-gray-200 dark:border-gray-700 text-xs font-medium text-gray-700 dark:text-gray-200 shadow-2xs transition-colors"
+            >
+              <TicketPercent className="w-3.5 h-3.5 text-[#05603a]" />
+              <span>Manage Coupons</span>
+              <ChevronRight className="w-3.5 h-3.5 text-gray-400" />
+            </Link>
+          </div>
+        )}
+      </div>
+
+      {loading ? (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          {[1, 2, 3].map((i) => (
+            <div key={i} className="h-96 rounded-2xl bg-gray-100 dark:bg-gray-800 animate-pulse" />
+          ))}
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-5 sm:gap-7 items-stretch">
+          {plans.map((p) => {
+            const isCurrent =
+              activePlan.toLowerCase() === (p.plan_name || p.name).toLowerCase().split(' ')[0];
+            return (
+              <div
+                key={p.id}
+                className={`rounded-2xl p-6 sm:p-7 flex flex-col justify-between bg-white dark:bg-[#111827] transition-all ${
+                  p.popular
+                    ? 'border-2 border-[#05603a] shadow-lg relative'
+                    : 'border border-gray-200 dark:border-gray-800 shadow-2xs hover:shadow-sm'
+                }`}
+              >
+                {p.popular && (
+                  <span className="absolute -top-3 left-6 px-3 py-0.5 bg-[#05603a] text-white text-[10px] font-bold uppercase tracking-wider rounded-full">
+                    Most Popular
+                  </span>
+                )}
+
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-base font-bold text-gray-900 dark:text-white">{p.name}</h3>
+                    {isCurrent && (
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-[#05603a] text-[11px] font-semibold">
+                        Current
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-1.5 leading-relaxed">
+                    {p.description}
+                  </p>
+
+                  <div className="mt-5 mb-6 flex items-baseline gap-1">
+                    <span className="text-3xl sm:text-4xl font-bold text-gray-900 dark:text-white tracking-tight">
+                      {p.price || formatINR(p.price_inr)}
+                    </span>
+                    <span className="text-xs text-gray-500">/ {p.period}</span>
+                  </div>
+
+                  <ul className="space-y-2.5 text-xs text-gray-600 dark:text-gray-300">
+                    {p.features.map((feat, idx) => (
+                      <li key={idx} className="flex items-start gap-2.5">
+                        <Check className="w-4 h-4 text-[#05603a] shrink-0 mt-px" />
+                        <span className="leading-snug">{feat}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div className="mt-8 pt-5 border-t border-gray-100 dark:border-gray-800">
+                  {isCurrent && user?.subscription_expires_at && p.price_inr > 0 && (
+                    <p className="text-[11px] text-gray-500 text-center mb-2.5">
+                      Valid until <span className="font-medium text-gray-800 dark:text-gray-200">{formatDate(user.subscription_expires_at)}</span>
+                    </p>
+                  )}
+                  <button
+                    onClick={() => handleOpenCheckout(p)}
+                    disabled={processing || (p.price_inr === 0 && isCurrent)}
+                    className={`w-full py-2.5 rounded-xl text-xs font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                      p.popular
+                        ? 'bg-gradient-to-r from-[#05603a] to-[#0a8f58] hover:from-[#044f2f] hover:to-[#077647] text-white shadow-xs'
+                        : 'bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-900 dark:text-white border border-gray-200 dark:border-gray-700'
+                    } disabled:opacity-50 disabled:cursor-not-allowed`}
+                  >
+                    <span>
+                      {p.price_inr === 0
+                        ? isCurrent
+                          ? 'Current plan'
+                          : 'Free forever'
+                        : isCurrent
+                        ? 'Extend plan (+30 days)'
+                        : `Get ${p.name}`}
+                    </span>
+                    {!(p.price_inr === 0 && isCurrent) && <ArrowRight className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Accepted methods strip */}
+      <div className="flex flex-col sm:flex-row items-center justify-center gap-3 text-xs text-gray-500 pt-1">
+        <span className="inline-flex items-center gap-1.5">
+          <Lock className="w-3.5 h-3.5 text-[#05603a]" />
+          Secured by Razorpay
+        </span>
+        <span className="hidden sm:inline text-gray-300">•</span>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-[11px] font-medium text-gray-700 dark:text-gray-300">
+            <QrCode className="w-3.5 h-3.5 text-[#05603a]" />
+            Scan &amp; Pay
+          </span>
+          {UPI_APPS.slice(0, 5).map((app) => (
+            <span
+              key={app.id}
+              className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-[11px] font-medium text-gray-600 dark:text-gray-300"
+            >
+              <UpiAppLogo id={app.id} className="w-4 h-4" />
+              <span>{app.name}</span>
+            </span>
+          ))}
+        </div>
+      </div>
+
+      {/* Billing History */}
+      {history.length > 0 && (
+        <div className="bg-white dark:bg-[#111827] rounded-2xl border border-gray-200 dark:border-gray-800 overflow-hidden">
+          <div className="px-6 py-4 border-b border-gray-100 dark:border-gray-800 flex items-center gap-2">
+            <Receipt className="w-4 h-4 text-gray-500" />
+            <h3 className="text-sm font-semibold text-gray-900 dark:text-white">Billing history</h3>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-gray-50/80 dark:bg-gray-900/50 text-gray-500 text-[11px] font-medium">
+                <tr>
+                  <th className="px-6 py-3">Date</th>
+                  <th className="px-6 py-3">Plan</th>
+                  <th className="px-6 py-3">Reference</th>
+                  <th className="px-6 py-3">Method</th>
+                  <th className="px-6 py-3 text-right">Amount</th>
+                  <th className="px-6 py-3 text-right">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
+                {history.map((tx) => (
+                  <tr key={tx.id} className="hover:bg-gray-50/50 dark:hover:bg-gray-800/40">
+                    <td className="px-6 py-3.5 text-gray-600 dark:text-gray-400 whitespace-nowrap">{formatDate(tx.created_at)}</td>
+                    <td className="px-6 py-3.5 font-medium text-gray-900 dark:text-white">{tx.plan_display_name || tx.plan}</td>
+                    <td className="px-6 py-3.5 font-mono text-[11px] text-gray-500">{tx.transaction_id}</td>
+                    <td className="px-6 py-3.5 text-gray-600 dark:text-gray-400 capitalize">
+                      {tx.payment_method === 'upi_qr' ? 'Scan & Pay' : tx.payment_method}
+                      {tx.card_last4 ? ` •••• ${tx.card_last4}` : ''}
+                    </td>
+                    <td className="px-6 py-3.5 text-right font-semibold text-gray-900 dark:text-white">
+                      {tx.currency === 'INR' ? formatINR(tx.amount) : `$${tx.amount}`}
+                    </td>
+                    <td className="px-6 py-3.5 text-right">
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700">
+                        Paid
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
       )}

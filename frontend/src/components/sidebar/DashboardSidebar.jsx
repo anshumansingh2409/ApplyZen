@@ -10,6 +10,7 @@ import {
   Bell,
   Bot,
   CreditCard,
+  TicketPercent,
   HelpCircle,
   Settings,
   LogOut,
@@ -35,6 +36,9 @@ export default function DashboardSidebar({ isOpen = false, onClose = () => {} })
     { label: 'Email Integrations', path: '/integrations', icon: MailCheck },
     { label: 'Notifications', path: '/notifications', icon: Bell },
     { label: 'Pricing & Plans', path: '/pricing', icon: CreditCard },
+    ...(user?.is_admin
+      ? [{ label: 'Admin Coupons', path: '/admin/coupons', icon: TicketPercent }]
+      : []),
     { label: 'Settings', path: '/settings', icon: Settings },
     { label: 'Help & Support', path: '/support', icon: HelpCircle },
   ];

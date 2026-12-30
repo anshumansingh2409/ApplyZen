@@ -4,6 +4,8 @@ Handles asynchronous connection to RabbitMQ with fallback async event bus when r
 """
 from typing import Optional, Any, Callable, Dict, List
 import json
+import asyncio
+from urllib.parse import urlparse
 import aio_pika
 from app.core.config import settings
 from app.core.logging import logger
@@ -36,6 +38,18 @@ class RabbitMQManager:
 
     async def connect(self):
         try:
+            # Fast reachability check so connect_robust doesn't spam tracebacks forever
+            # when RabbitMQ is not running (e.g. local dev or cloud without broker).
+            parsed = urlparse(settings.RABBITMQ_URL)
+            host = parsed.hostname or "localhost"
+            port = parsed.port or (5671 if parsed.scheme == "amqps" else 5672)
+            reader, writer = await asyncio.wait_for(
+                asyncio.open_connection(host, port),
+                timeout=1.5
+            )
+            writer.close()
+            await writer.wait_closed()
+
             self.connection = await aio_pika.connect_robust(
                 settings.RABBITMQ_URL,
                 timeout=2.0
@@ -44,7 +58,9 @@ class RabbitMQManager:
             self.is_fallback = False
             logger.info("Successfully connected to RabbitMQ message broker.")
         except Exception as e:
-            logger.warning(f"Could not connect to RabbitMQ ({e}). Using in-process async event bus fallback.")
+            self.connection = None
+            self.channel = None
+            logger.warning(f"RabbitMQ unavailable ({e.__class__.__name__}). Using in-process async event bus fallback.")
             self.is_fallback = True
 
     async def publish_message(self, queue_name: str, payload: Dict[str, Any]):

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
   Download,
@@ -14,16 +14,93 @@ import {
   ShieldCheck,
   Award,
   MapPin,
-  Briefcase
+  Briefcase,
+  Upload,
+  Loader2
 } from 'lucide-react';
 import { formatShortEmailDate, formatDeadlineLabel } from '../../utils/timeLeft';
+import api from '../../services/api';
 
 export default function JdPdfModal({ opportunity, isOpen, onClose, onOpenAutofill }) {
   const [zoom, setZoom] = useState(100);
+  const [pdfBlobUrl, setPdfBlobUrl] = useState(null);
+  const [loadingPdf, setLoadingPdf] = useState(false);
+  const [hasRealPdf, setHasRealPdf] = useState(Boolean(opportunity?.has_jd_file));
+  const [uploadingPdf, setUploadingPdf] = useState(false);
+  const [attachedName, setAttachedName] = useState(opportunity?.jd_attachment_filename || '');
+  const urlRef = useRef(null);
+  const fileInputRef = useRef(null);
+
+  const oppId = opportunity?.id || opportunity?._id;
+
+  useEffect(() => {
+    setHasRealPdf(Boolean(opportunity?.has_jd_file));
+    setAttachedName(opportunity?.jd_attachment_filename || '');
+  }, [opportunity?.has_jd_file, opportunity?.jd_attachment_filename, oppId]);
+
+  useEffect(() => {
+    if (!isOpen || !oppId || !hasRealPdf) {
+      if (urlRef.current) {
+        URL.revokeObjectURL(urlRef.current);
+        urlRef.current = null;
+      }
+      setPdfBlobUrl(null);
+      return undefined;
+    }
+
+    let cancelled = false;
+    setLoadingPdf(true);
+    api.get(`/opportunities/${oppId}/jd-file`, { responseType: 'blob' })
+      .then((res) => {
+        if (cancelled) return;
+        const blob = res.data instanceof Blob ? res.data : new Blob([res.data], { type: 'application/pdf' });
+        const url = URL.createObjectURL(blob);
+        if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+        urlRef.current = url;
+        setPdfBlobUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setHasRealPdf(false);
+          setPdfBlobUrl(null);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingPdf(false);
+      });
+
+    return () => {
+      cancelled = true;
+      if (urlRef.current) {
+        URL.revokeObjectURL(urlRef.current);
+        urlRef.current = null;
+      }
+    };
+  }, [isOpen, oppId, hasRealPdf]);
 
   if (!isOpen || !opportunity) return null;
 
-  const fileName = opportunity.jd_attachment_filename || `${opportunity.company}_Job_Description.pdf`;
+  const fileName = attachedName || opportunity.jd_attachment_filename || `${opportunity.company}_Job_Description.pdf`;
+
+  const handleAttachRealPdf = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file || !oppId) return;
+    setUploadingPdf(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      const res = await api.post(`/opportunities/${oppId}/jd-file`, formData, {
+        headers: { 'Content-Type': undefined }
+      });
+      setAttachedName(res.data?.jd_attachment_filename || file.name);
+      setHasRealPdf(true);
+    } catch (err) {
+      alert(err?.response?.data?.message || 'Failed to upload JD PDF.');
+    } finally {
+      setUploadingPdf(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
   const company = opportunity.company || 'Hiring Organization';
   const role = opportunity.role || 'Software Engineer / Graduate Trainee';
   const ctc = opportunity.stipend || opportunity.salary || '4.5 LPA';
@@ -80,6 +157,15 @@ export default function JdPdfModal({ opportunity, isOpen, onClose, onOpenAutofil
   };
 
   const handleDownload = () => {
+    if (pdfBlobUrl) {
+      const a = document.createElement('a');
+      a.href = pdfBlobUrl;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      return;
+    }
     const content = `========================================================================
 TRAINING & PLACEMENT CELL - CAMPUS RECRUITMENT SPECIFICATION
 ========================================================================
@@ -186,6 +272,36 @@ Verified by applyZen Placement Telemetry Engine
               <span className="hidden sm:inline">Print</span>
             </button>
 
+            {/* Attach Real Original PDF Button */}
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".pdf,application/pdf"
+              onChange={handleAttachRealPdf}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={uploadingPdf}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-200 text-xs font-semibold border border-gray-700 transition-colors cursor-pointer disabled:opacity-50"
+              title="Upload/replace original JD PDF to view as-is"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{uploadingPdf ? 'Uploading...' : hasRealPdf ? 'Replace PDF' : 'Upload PDF'}</span>
+            </button>
+
+            {pdfBlobUrl && (
+              <button
+                type="button"
+                onClick={() => window.open(pdfBlobUrl, '_blank', 'noopener,noreferrer')}
+                className="p-1.5 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-200 border border-gray-700 transition-colors cursor-pointer"
+                title="Open Original PDF in New Tab"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+              </button>
+            )}
+
             {/* Download Button */}
             <button
               onClick={handleDownload}
@@ -207,7 +323,23 @@ Verified by applyZen Placement Telemetry Engine
           </div>
         </div>
 
-        {/* PDF Document Canvas (Grey Background with Realistic White Sheet) */}
+        {/* PDF Document Canvas — shows exact original PDF as-is when attached */}
+        {hasRealPdf ? (
+          <div className="flex-1 bg-[#2b3036] flex items-center justify-center min-h-[70vh] overflow-hidden">
+            {loadingPdf ? (
+              <div className="text-center text-gray-300 space-y-2 p-6">
+                <Loader2 className="w-7 h-7 animate-spin mx-auto text-emerald-400" />
+                <p className="text-xs font-medium">Loading original JD PDF...</p>
+              </div>
+            ) : pdfBlobUrl ? (
+              <iframe
+                src={`${pdfBlobUrl}#view=FitH`}
+                title={fileName}
+                className="w-full h-[78vh] border-0 bg-white"
+              />
+            ) : null}
+          </div>
+        ) : (
         <div className="p-4 sm:p-8 overflow-y-auto bg-[#4a5056] flex justify-center flex-1">
           <div
             style={{ transform: `scale(${zoom / 100})`, transformOrigin: 'top center' }}
@@ -427,6 +559,7 @@ Verified by applyZen Placement Telemetry Engine
 
           </div>
         </div>
+        )}
       </div>
     </div>
   );

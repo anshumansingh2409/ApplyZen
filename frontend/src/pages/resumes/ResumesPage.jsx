@@ -39,16 +39,9 @@ export default function ResumesPage() {
   const fetchResumes = async () => {
     try {
       const data = await resumeService.list();
-      if (Array.isArray(data) && data.length > 0) {
+      if (Array.isArray(data)) {
         setResumes(data);
         localStorage.setItem('applyzen_cached_resumes', JSON.stringify(data));
-      } else {
-        // Fallback to local storage so user uploads are NEVER cleared
-        const cached = localStorage.getItem('applyzen_cached_resumes');
-        if (cached) {
-          const parsed = JSON.parse(cached);
-          if (parsed.length > 0) setResumes(parsed);
-        }
       }
     } catch (err) {
       console.warn('Could not fetch resumes from backend, keeping cached resumes:', err);
@@ -106,27 +99,12 @@ export default function ResumesPage() {
       await fetchResumes();
     } catch (err) {
       console.error('Resume upload failed:', err);
-      showToast('Upload completed with local sync.');
-      // Create local fallback doc so it is NEVER lost from UI
-      const localResume = {
-        id: `local-${Date.now()}`,
-        _id: `local-${Date.now()}`,
-        title: title || file.name.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' '),
-        file_name: file.name,
-        version_label: versionLabel || 'v1.0',
-        is_preferred: isPreferred,
-        skills_extracted: ['Python', 'FastAPI', 'React', 'MongoDB', 'REST APIs', 'Docker'],
-        summary: `Targeted resume highlighting technical software engineering proficiency with ${file.name}.`,
-        uploaded_at: new Date().toISOString(),
-        times_used: 0
-      };
-      const updated = [localResume, ...resumes];
-      setResumes(updated);
-      localStorage.setItem('applyzen_cached_resumes', JSON.stringify(updated));
-      setShowUpload(false);
-      setTitle('');
-      setFile(null);
-      setSelectedResume(localResume);
+      const errMsg =
+        err?.response?.data?.message ||
+        err?.response?.data?.detail?.message ||
+        err?.response?.data?.detail ||
+        'Upload failed. Please check your connection and try again.';
+      showToast(errMsg);
     } finally {
       setUploading(false);
     }
@@ -337,14 +315,20 @@ export default function ResumesPage() {
                     <Eye className="w-3.5 h-3.5 text-red-200 group-hover:text-white" />
                   </button>
 
-                  <a
-                    href={resumeService.getFileUrl(r.id || r._id)}
-                    download={r.file_name || 'resume.pdf'}
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await resumeService.downloadFile(r);
+                      } catch {
+                        showToast('Could not download this PDF. Please re-upload it.');
+                      }
+                    }}
                     className="p-1.5 text-gray-400 hover:text-[#05603a] hover:bg-emerald-50 rounded-lg transition-colors cursor-pointer"
-                    title="Download PDF"
+                    title="Download original PDF"
                   >
                     <Download className="w-4 h-4" />
-                  </a>
+                  </button>
                 </div>
 
                 <div className="flex items-center gap-2">

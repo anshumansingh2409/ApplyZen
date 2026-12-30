@@ -149,15 +149,24 @@ async def connect_microsoft_inbox(
         else:
             raise HTTPException(status_code=400, detail="access_token or code is required.")
         
-        # Immediate auto-sync upon connection
+        # Immediate auto-sync upon connection (safeguarded so a slow/empty sync never breaks connect)
+        synced_count = 0
+        sync_res = {}
+        try:
+            sync_res = await outlook_service.sync_emails(user_id=user_id, max_results=30)
+            synced_count = sync_res.get("synced_count", 0)
+        except Exception as sync_err:
+            logger.warning(f"Initial Outlook post-connect sync warning: {sync_err}")
+            sync_res = {"success": True, "synced_count": 0, "message": "Connected! Scanning inbox in background."}
+
+        await invalidate_user_opportunity_cache(user_id, [result.get("account_email")])
         await ensure_compass_email_view(user_id, result.get("account_email"))
-        sync_res = await outlook_service.sync_emails(user_id=user_id, max_results=30)
         result["sync"] = sync_res
-        result["synced_count"] = sync_res.get("synced_count", 0)
+        result["synced_count"] = synced_count
         result["message"] = (
-            f"Outlook connected! Ingested {sync_res.get('synced_count', 0)} new career opportunities."
-            if sync_res.get("synced_count", 0) > 0
-            else "Outlook connected successfully! Listening for incoming career emails."
+            f"Outlook connected ({result.get('account_email')})! Ingested {synced_count} new career opportunities."
+            if synced_count > 0
+            else f"Outlook connected ({result.get('account_email')})! Listening for incoming career emails."
         )
         return result
     except ValueError as ve:
@@ -239,10 +248,24 @@ async def connect_outlook_app_password(
             email_address=payload.email,
             app_password=payload.app_password
         )
+        synced_count = 0
+        sync_res = {}
+        try:
+            sync_res = await outlook_service.sync_emails(user_id=user_id, max_results=30)
+            synced_count = sync_res.get("synced_count", 0)
+        except Exception as sync_err:
+            logger.warning(f"Initial Outlook App Password post-connect sync warning: {sync_err}")
+            sync_res = {"success": True, "synced_count": 0, "message": "Connected! Scanning inbox in background."}
+
+        await invalidate_user_opportunity_cache(user_id, [conn_res.get("account_email")])
         await ensure_compass_email_view(user_id, conn_res.get("account_email"))
-        sync_res = await outlook_service.sync_emails(user_id=user_id, max_results=30)
         conn_res["sync"] = sync_res
-        conn_res["synced_count"] = sync_res.get("synced_count", 0)
+        conn_res["synced_count"] = synced_count
+        conn_res["message"] = (
+            f"Outlook connected via App Password ({conn_res.get('account_email')})! Found {synced_count} opportunities."
+            if synced_count > 0
+            else f"Outlook connected via App Password ({conn_res.get('account_email')})!"
+        )
         return conn_res
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))

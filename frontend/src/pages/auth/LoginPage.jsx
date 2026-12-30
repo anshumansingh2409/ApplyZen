@@ -56,8 +56,16 @@ export default function LoginPage({ defaultMode = 'login' }) {
   const [forgotError, setForgotError] = useState('');
   const [resendCooldown, setResendCooldown] = useState(0);
 
-  const { login, setAuthUser } = useAuth();
+  const { login, setAuthUser, isAuthenticated } = useAuth();
   const navigate = useNavigate();
+
+  // Wake up cloud backend immediately & skip login if 6-hour session is still valid
+  useEffect(() => {
+    authService.warmupServer();
+    if (isAuthenticated) {
+      navigate('/dashboard', { replace: true });
+    }
+  }, [isAuthenticated, navigate]);
 
   // Handle countdown for resending reset code
   useEffect(() => {

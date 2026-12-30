@@ -3,12 +3,15 @@ ApplyZen Opportunity Endpoints
 """
 from typing import List
 from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, Body
+import re
+import uuid
+from bson import Binary
+from fastapi import APIRouter, Depends, Body, UploadFile, File, Query, Response
 from app.auth.dependencies import get_current_user
 from app.database.repositories.opportunity_repository import opportunity_repo
 from app.database.mongodb import get_database
 from app.ai.agents.orchestrator_agent import career_orchestrator
-from app.core.exceptions import NotFoundError
+from app.core.exceptions import ApplyZenException, NotFoundError, PermissionDeniedError
 from app.cache.redis import redis_manager
 from app.services.inbox_state import (
     get_active_connected_accounts,
@@ -472,4 +475,101 @@ async def inspect_and_prefill_opportunity_form(
         "prefilled_url": prefilled_url,
         "questions_count": len(mapped_fields),
         "form_fields": mapped_fields
+    }
+
+
+MAX_JD_FILE_BYTES = 14 * 1024 * 1024
+
+
+@router.get("/{opportunity_id}/jd-file")
+async def get_opportunity_jd_file(
+    opportunity_id: str,
+    download: bool = Query(False),
+    current_user: dict = Depends(get_current_user),
+):
+    """Serves the exact original JD PDF file attached to an opportunity (as-is)."""
+    opp = await opportunity_repo.get_by_id(opportunity_id)
+    if not opp:
+        raise NotFoundError("Opportunity not found")
+    if opp.get("user_id") != current_user["_id"]:
+        raise PermissionDeniedError("Unauthorized access to this opportunity")
+
+    db = get_database()
+    file_doc = await db.opportunity_files.find_one({"opportunity_id": opportunity_id})
+    if not file_doc or file_doc.get("content") is None:
+        raise ApplyZenException(
+            status_code=404,
+            message="No original PDF file is attached to this opportunity.",
+            error_code="JD_FILE_MISSING",
+        )
+
+    raw = file_doc["content"]
+    raw_bytes = bytes(raw) if not isinstance(raw, (bytes, bytearray)) else bytes(raw)
+    file_name = re.sub(r"[^a-zA-Z0-9_.-]", "_", file_doc.get("file_name") or opp.get("jd_attachment_filename") or "Job_Description.pdf")
+    media_type = file_doc.get("content_type") or "application/pdf"
+    disposition = "attachment" if download else "inline"
+
+    return Response(
+        content=raw_bytes,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'{disposition}; filename="{file_name}"',
+            "Content-Length": str(len(raw_bytes)),
+            "Cache-Control": "private, max-age=3600",
+        },
+    )
+
+
+@router.post("/{opportunity_id}/jd-file")
+async def upload_opportunity_jd_file(
+    opportunity_id: str,
+    file: UploadFile = File(...),
+    current_user: dict = Depends(get_current_user),
+):
+    """Attaches/replaces an opportunity's exact original JD PDF file in MongoDB."""
+    opp = await opportunity_repo.get_by_id(opportunity_id)
+    if not opp:
+        raise NotFoundError("Opportunity not found")
+    if opp.get("user_id") != current_user["_id"]:
+        raise PermissionDeniedError("Unauthorized access to this opportunity")
+
+    content = await file.read()
+    if not content:
+        raise ApplyZenException(status_code=400, message="Uploaded PDF file is empty.", error_code="EMPTY_FILE")
+    if len(content) > MAX_JD_FILE_BYTES:
+        raise ApplyZenException(status_code=400, message="PDF must be smaller than 14 MB.", error_code="FILE_TOO_LARGE")
+
+    safe_name = re.sub(r"[^a-zA-Z0-9_.-]", "_", file.filename or "Job_Description.pdf")
+    media_type = "application/pdf" if (content.startswith(b"%PDF-") or safe_name.lower().endswith(".pdf")) else (file.content_type or "application/octet-stream")
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    db = get_database()
+    is_mem = db.opportunity_files.__class__.__name__ == "InMemoryCollection"
+    await db.opportunity_files.update_one(
+        {"opportunity_id": opportunity_id},
+        {
+            "$set": {
+                "opportunity_id": opportunity_id,
+                "user_id": current_user["_id"],
+                "file_name": safe_name,
+                "content_type": media_type,
+                "file_size": len(content),
+                "content": content if is_mem else Binary(content),
+                "updated_at": now_iso,
+            }
+        },
+        upsert=True,
+    )
+    await opportunity_repo.update(opportunity_id, {
+        "has_jd_file": True,
+        "jd_attachment_filename": safe_name,
+        "jd_file_url": f"/api/v1/opportunities/{opportunity_id}/jd-file",
+        "updated_at": now_iso,
+    })
+    await invalidate_user_opportunity_cache(current_user["_id"])
+    return {
+        "success": True,
+        "has_jd_file": True,
+        "jd_attachment_filename": safe_name,
+        "file_size": len(content),
     }

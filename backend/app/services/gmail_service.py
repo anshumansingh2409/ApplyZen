@@ -624,20 +624,36 @@ class GmailService:
                         )
                         continue
 
-                    # Extract text body
+                    # Extract text body and capture original PDF attachment if present
                     body_parts = []
+                    pdf_attachment = None
                     if msg.is_multipart():
                         for part in msg.walk():
                             content_type = part.get_content_type()
-                            content_disp = str(part.get("Content-Disposition"))
-                            if "attachment" not in content_disp:
+                            content_disp = str(part.get("Content-Disposition") or "")
+                            part_filename = part.get_filename()
+                            if (
+                                pdf_attachment is None
+                                and (
+                                    content_type == "application/pdf"
+                                    or (part_filename and part_filename.lower().endswith(".pdf"))
+                                )
+                            ):
+                                raw_att = part.get_payload(decode=True)
+                                if raw_att and len(raw_att) <= 10 * 1024 * 1024:
+                                    pdf_attachment = {
+                                        "file_name": part_filename or "Job_Description.pdf",
+                                        "content": raw_att,
+                                        "content_type": "application/pdf",
+                                    }
+                            if "attachment" not in content_disp.lower():
                                 payload = part.get_payload(decode=True)
                                 if payload:
                                     text_chunk = payload.decode(part.get_content_charset() or "utf-8", errors="replace")
                                     if content_type == "text/html":
                                         clean_chunk = self.html_to_clean_text(text_chunk)
                                         body_parts.append(clean_chunk)
-                                    else:
+                                    elif content_type.startswith("text/"):
                                         body_parts.append(pyhtml.unescape(text_chunk))
                     else:
                         payload = msg.get_payload(decode=True)
@@ -703,6 +719,42 @@ class GmailService:
                         provider="gmail"
                     )
 
+                    opp_id_created = process_res.get("opportunity_id")
+                    if pdf_attachment and opp_id_created:
+                        try:
+                            import re as _re
+                            from bson import Binary as _Binary
+                            safe_pdf_name = _re.sub(r"[^a-zA-Z0-9_.-]", "_", pdf_attachment["file_name"])
+                            raw_pdf = pdf_attachment["content"]
+                            is_mem = db.opportunity_files.__class__.__name__ == "InMemoryCollection"
+                            await db.opportunity_files.update_one(
+                                {"opportunity_id": opp_id_created},
+                                {
+                                    "$set": {
+                                        "opportunity_id": opp_id_created,
+                                        "user_id": user_id,
+                                        "file_name": safe_pdf_name,
+                                        "content_type": "application/pdf",
+                                        "file_size": len(raw_pdf),
+                                        "content": raw_pdf if is_mem else _Binary(raw_pdf),
+                                        "updated_at": datetime.now(timezone.utc).isoformat(),
+                                    }
+                                },
+                                upsert=True,
+                            )
+                            await db.opportunities.update_one(
+                                {"_id": opp_id_created},
+                                {
+                                    "$set": {
+                                        "has_jd_file": True,
+                                        "jd_attachment_filename": safe_pdf_name,
+                                        "jd_file_url": f"/api/v1/opportunities/{opp_id_created}/jd-file",
+                                    }
+                                },
+                            )
+                        except Exception as att_err:
+                            logger.warning(f"[GmailService-IMAP] Failed saving JD PDF attachment: {att_err}")
+
                     await db.ingested_emails.update_one(
                         {"user_id": user_id, "connected_account": email_addr, "message_id": msg_id},
                         {"$set": {
@@ -710,7 +762,7 @@ class GmailService:
                             "from": from_header,
                             "is_opportunity": True,
                             "status": "completed",
-                            "opportunity_id": process_res.get("opportunity_id"),
+                            "opportunity_id": opp_id_created,
                             "completed_at": datetime.now(timezone.utc).isoformat()
                         }}
                     )

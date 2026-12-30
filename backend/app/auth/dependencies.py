@@ -3,10 +3,28 @@ ApplyZen Authentication Dependencies
 """
 from typing import Optional
 from fastapi import Depends, Header
+from app.core.config import settings
 from app.core.security import decode_access_token
 from app.core.exceptions import AuthenticationError
 from app.database.repositories.user_repository import user_repo
 from app.cache.redis import redis_manager
+
+
+def is_admin_user(user: Optional[dict]) -> bool:
+    """
+    Returns True if the user has role='admin' OR their verified email is in ADMIN_EMAILS.
+    """
+    if not user:
+        return False
+    if str(user.get("role", "")).strip().lower() == "admin":
+        return True
+    admin_emails_raw = settings.ADMIN_EMAILS or ""
+    if admin_emails_raw.strip():
+        allowed = {e.strip().lower() for e in admin_emails_raw.split(",") if e.strip()}
+        user_email = str(user.get("email", "")).strip().lower()
+        if user_email and user_email in allowed:
+            return True
+    return False
 
 
 async def get_current_user(authorization: Optional[str] = Header(None)) -> dict:
@@ -39,7 +57,7 @@ async def get_current_user(authorization: Optional[str] = Header(None)) -> dict:
 
 
 async def get_current_admin(current_user: dict = Depends(get_current_user)) -> dict:
-    if current_user.get("role") != "admin":
+    if not is_admin_user(current_user):
         from app.core.exceptions import PermissionDeniedError
-        raise PermissionDeniedError("Admin privileges required")
+        raise PermissionDeniedError("Admin privileges required to perform this action")
     return current_user

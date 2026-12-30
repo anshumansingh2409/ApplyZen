@@ -13,8 +13,10 @@ async def setup_indexes(db):
         # Career Profile
         await db.career_profiles.create_index([("user_id", 1)], unique=True)
 
-        # Resumes
+        # Resumes & Stored Original PDFs
         await db.resumes.create_index([("user_id", 1), ("is_preferred", 1)])
+        await db.resume_files.create_index([("resume_id", 1)], unique=True)
+        await db.opportunity_files.create_index([("opportunity_id", 1)], unique=True)
 
         # Opportunities
         try:
@@ -80,6 +82,18 @@ async def setup_indexes(db):
 
         # Notifications
         await db.notifications.create_index([("user_id", 1), ("is_read", 1), ("created_at", -1)])
+
+        # Coupons & Redemptions
+        await db.coupons.create_index([("code", 1)], unique=True)
+        await db.coupons.create_index([("is_active", 1), ("expires_at", 1)])
+        await db.coupon_redemptions.create_index([("coupon_code", 1), ("user_id", 1)])
+        await db.coupon_redemptions.create_index([("order_id", 1)], unique=True, sparse=True)
+
+        # Payment Orders & Verified Payments
+        await db.payment_orders.create_index([("razorpay_order_id", 1)], unique=True, sparse=True)
+        await db.payment_orders.create_index([("user_id", 1), ("created_at", -1)])
+        await db.payments.create_index([("razorpay_payment_id", 1)], unique=True, sparse=True)
+        await db.payments.create_index([("user_id", 1), ("created_at", -1)])
 
         logger.info("MongoDB indexes verified/created successfully.")
     except Exception as e:

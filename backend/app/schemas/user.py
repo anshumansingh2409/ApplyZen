@@ -19,6 +19,9 @@ class UserResponse(UserBase):
     avatar_url: Optional[str] = None
     created_at: datetime
     subscription_plan: str = "Free"
+    subscription_status: Optional[str] = None
+    subscription_expires_at: Optional[str] = None
+    is_admin: bool = False
     two_factor_enabled: Optional[bool] = False
 
     model_config = ConfigDict(from_attributes=True)

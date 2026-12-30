@@ -95,7 +95,7 @@ export default function MicrosoftAuthModal({ isOpen, onClose, onConfigured }) {
             <ol className="list-decimal list-inside space-y-1 text-[11px] text-gray-600">
               <li>Visit <a href="https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade" target="_blank" rel="noreferrer" className="text-blue-600 underline inline-flex items-center gap-0.5">Azure Portal &rarr; App registrations <ExternalLink className="w-2.5 h-2.5" /></a></li>
               <li>Create New Registration &rarr; Supported account types: Accounts in any organizational directory and personal Microsoft accounts</li>
-              <li>Add Redirect URI (Web or SPA): <code className="bg-gray-100 px-1 rounded text-gray-800">http://localhost:5173/auth/callback</code></li>
+              <li>Add Redirect URI (SPA): <code className="bg-gray-100 px-1 rounded text-gray-800">{`${window.location.origin}/auth/callback`}</code></li>
               <li>Copy Application (client) ID and paste here.</li>
             </ol>
           </div>
