@@ -70,9 +70,23 @@ export const googleAuthClient = {
             });
             onSuccess?.(authResult);
           } catch (backendErr) {
-            onError?.(
-              backendErr.response?.data?.message || 'Failed to authenticate Google account with ApplyZen server.'
-            );
+            const status = backendErr.response?.status;
+            const serverMsg =
+              backendErr.response?.data?.message ||
+              backendErr.response?.data?.detail;
+            let errorMessage = serverMsg;
+
+            if (!errorMessage) {
+              if (status === 429) {
+                errorMessage = 'ApplyZen server is temporarily rate-limited (HTTP 429). Please wait a moment and try again.';
+              } else if (status) {
+                errorMessage = `Failed to authenticate Google account with ApplyZen server (HTTP ${status}).`;
+              } else {
+                errorMessage = 'Unable to reach ApplyZen server. Please check your connection or try again in a moment.';
+              }
+            }
+
+            onError?.(errorMessage);
           }
         },
         error_callback: (err) => {

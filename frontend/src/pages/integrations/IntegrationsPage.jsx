@@ -822,7 +822,7 @@ export default function IntegrationsPage() {
                     Open <a href="https://console.cloud.google.com/apis/credentials/consent" target="_blank" rel="noreferrer" className="text-[#05603a] font-bold underline inline-flex items-center gap-0.5">Google Cloud OAuth Consent Screen <ExternalLink className="w-2.5 h-2.5" /></a>
                   </li>
                   <li>Scroll down to <strong>"Test users"</strong> section and click <strong>"+ ADD USERS"</strong>.</li>
-                  <li>Enter email (e.g. <code className="bg-gray-200 px-1 py-0.2 rounded font-mono">adityakeshri486@gmail.com</code>).</li>
+                  <li>Enter email (e.g. <code className="bg-gray-200 px-1 py-0.2 rounded font-mono">user@gmail.com</code>).</li>
                   <li>Click <strong>SAVE</strong>. Friend can now connect via Google OAuth!</li>
                 </ol>
               </div>
