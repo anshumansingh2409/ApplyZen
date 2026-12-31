@@ -10,7 +10,6 @@ import {
   Bell,
   Bot,
   CreditCard,
-  ShieldCheck,
   HelpCircle,
   Settings,
   LogOut,
@@ -36,9 +35,6 @@ export default function DashboardSidebar({ isOpen = false, onClose = () => {} })
     { label: 'Email Integrations', path: '/integrations', icon: MailCheck },
     { label: 'Notifications', path: '/notifications', icon: Bell },
     { label: 'Pricing & Plans', path: '/pricing', icon: CreditCard },
-    ...(user?.is_admin
-      ? [{ label: 'Admin Panel', path: '/admin', icon: ShieldCheck }]
-      : []),
     { label: 'Settings', path: '/settings', icon: Settings },
     { label: 'Help & Support', path: '/support', icon: HelpCircle },
   ];

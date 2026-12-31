@@ -33,26 +33,26 @@ export default function SignupPage() {
   const [microsoftModalOpen, setMicrosoftModalOpen] = useState(false);
   const [microsoftLoading, setMicrosoftLoading] = useState(false);
 
-  const { signup, setAuthUser, isAuthenticated } = useAuth();
+  const { signup, setAuthUser, isAuthenticated, user } = useAuth();
   const navigate = useNavigate();
 
   // Wake up cloud backend immediately & skip signup if 6-hour session is still valid
   useEffect(() => {
     authService.warmupServer();
     if (isAuthenticated) {
-      navigate('/dashboard', { replace: true });
+      navigate(user?.is_admin ? '/admin' : '/dashboard', { replace: true });
     }
-  }, [isAuthenticated, navigate]);
+  }, [isAuthenticated, user?.is_admin, navigate]);
 
   const handlePostAuthRedirect = (authUser) => {
+    if (authUser?.is_admin) {
+      navigate('/admin');
+      return;
+    }
     if (isAdminMode) {
-      if (authUser?.is_admin) {
-        navigate('/admin');
-      } else {
-        setError(
-          `Account created for ${authUser?.email || 'this email'}, but it is not yet authorized as admin. Add it to ADMIN_EMAILS in backend/.env and restart the backend server.`
-        );
-      }
+      setError(
+        `Account created for ${authUser?.email || 'this email'}, but it is not yet authorized as admin.`
+      );
       return;
     }
     navigate('/dashboard');

@@ -79,24 +79,23 @@ export default function LoginPage({ defaultMode = 'login' }) {
   useEffect(() => {
     authService.warmupServer();
     if (!isAuthenticated) return;
-    if (isAdminMode) {
-      if (user?.is_admin) {
-        navigate('/admin', { replace: true });
-      }
+    if (user?.is_admin) {
+      navigate('/admin', { replace: true });
       return;
     }
+    if (isAdminMode) return;
     navigate('/dashboard', { replace: true });
   }, [isAuthenticated, isAdminMode, user?.is_admin, navigate]);
 
   const handlePostAuthRedirect = (authUser) => {
+    if (authUser?.is_admin) {
+      navigate('/admin');
+      return;
+    }
     if (isAdminMode) {
-      if (authUser?.is_admin) {
-        navigate('/admin');
-      } else {
-        setError(
-          `Signed in as ${authUser?.email || 'this account'}, which does not have admin privileges. Add this email to ADMIN_EMAILS in backend/.env and restart the backend server.`
-        );
-      }
+      setError(
+        `Signed in as ${authUser?.email || 'this account'}, which does not have admin privileges.`
+      );
       return;
     }
     navigate('/dashboard');

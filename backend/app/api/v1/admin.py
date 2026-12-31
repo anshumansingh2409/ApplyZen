@@ -113,13 +113,17 @@ async def get_admin_overview(admin_user: dict = Depends(get_current_admin)):
     ).to_list(2000)
     tickets = await db.support_requests.find({}).to_list(500)
 
+    # Filter to regular client accounts only (admins excluded from Users directory & metrics)
+    client_users = [u for u in users if not is_admin_user(u)]
+
     # Plan distribution
     plan_counts = {"Free": 0, "Pro": 0, "Enterprise": 0}
     new_users_this_month = 0
     user_by_id: Dict[str, Dict[str, Any]] = {}
     for u in users:
-        uid = str(u.get("_id") or "")
-        user_by_id[uid] = u
+        user_by_id[str(u.get("_id") or "")] = u
+
+    for u in client_users:
         p_raw = str(u.get("subscription_plan") or "Free").strip().lower()
         if p_raw == "pro":
             plan_counts["Pro"] += 1
@@ -168,8 +172,8 @@ async def get_admin_overview(admin_user: dict = Depends(get_current_admin)):
     open_tickets = sum(1 for t in tickets if str(t.get("status") or "OPEN").upper() == "OPEN")
     in_progress_tickets = sum(1 for t in tickets if str(t.get("status") or "").upper() == "IN_PROGRESS")
 
-    # Recent users & recent payments
-    recent_users_raw = sorted(users, key=lambda d: _safe_date_key(d, "created_at"), reverse=True)[:6]
+    # Recent client users & recent payments
+    recent_users_raw = sorted(client_users, key=lambda d: _safe_date_key(d, "created_at"), reverse=True)[:6]
     recent_users = [
         {
             "id": str(u.get("_id") or ""),
@@ -205,7 +209,7 @@ async def get_admin_overview(admin_user: dict = Depends(get_current_admin)):
 
     return {
         "kpis": {
-            "total_users": len(users),
+            "total_users": len(client_users),
             "new_users_this_month": new_users_this_month,
             "paid_subscribers": plan_counts["Pro"] + plan_counts["Enterprise"],
             "total_revenue_paise": total_revenue_paise,
@@ -289,9 +293,11 @@ async def list_admin_users(
         uid = str(a.get("user_id") or "")
         apps_by_user[uid] = apps_by_user.get(uid, 0) + 1
 
+    # Strictly exclude admin accounts from the Users directory
+    client_users = [u for u in users if not is_admin_user(u)]
     sanitized = [
         _sanitize_user(u, inboxes_by_user, spend_by_user, paid_count_by_user, opps_by_user, apps_by_user)
-        for u in users
+        for u in client_users
     ]
 
     if search and search.strip():

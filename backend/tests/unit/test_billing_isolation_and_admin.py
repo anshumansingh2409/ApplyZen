@@ -200,7 +200,7 @@ async def test_admin_dashboard_rbac_overview_users_billings_coupons_tickets(isol
         ov_res = await client.get("/api/v1/admin/overview", headers=admin_hdr)
         assert ov_res.status_code == 200
         ov = ov_res.json()
-        assert ov["kpis"]["total_users"] == 2
+        assert ov["kpis"]["total_users"] == 1  # admin excluded from client user counts
         assert ov["kpis"]["total_revenue_paise"] == 119900
         assert ov["kpis"]["pending_orders"] == 1
         assert ov["kpis"]["open_tickets"] == 1
@@ -208,7 +208,8 @@ async def test_admin_dashboard_rbac_overview_users_billings_coupons_tickets(isol
         usr_res = await client.get("/api/v1/admin/users", headers=admin_hdr)
         assert usr_res.status_code == 200
         users = usr_res.json()["users"]
-        assert len(users) == 2
+        assert len(users) == 1  # only regular client, never admin
+        assert users[0]["email"] == "user@example.com"
         for u in users:
             assert "hashed_password" not in u
 

@@ -278,6 +278,11 @@ export default function DashboardLayout() {
     return <Navigate to="/login" replace />;
   }
 
+  // Admins use their own dedicated AdminLayout & Admin Console
+  if (user?.is_admin) {
+    return <Navigate to="/admin" replace />;
+  }
+
   const handleSyncEmails = async () => {
     const isGmailConnected = integrationStatus?.gmail?.connected;
     const isOutlookConnected = integrationStatus?.outlook?.connected;

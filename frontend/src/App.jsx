@@ -5,6 +5,7 @@ import { AuthProvider } from './context/AuthContext';
 // Layouts
 import PublicLayout from './layouts/PublicLayout';
 import DashboardLayout from './layouts/DashboardLayout';
+import AdminLayout from './layouts/AdminLayout';
 
 // Pages
 import LandingPage from './pages/landing/LandingPage';
@@ -54,7 +55,16 @@ export default function App() {
           <Route path="/integrations/callback/google" element={<OAuthCallbackPage />} />
           <Route path="/integrations/callback/microsoft" element={<OAuthCallbackPage />} />
 
-          {/* Authenticated Dashboard Routes */}
+          {/* Authenticated Admin Dashboard Routes (completely separate shell) */}
+          <Route element={<AdminLayout />}>
+            <Route path="/admin" element={<AdminDashboardPage defaultTab="overview" />} />
+            <Route path="/admin/users" element={<AdminDashboardPage defaultTab="users" />} />
+            <Route path="/admin/billings" element={<AdminDashboardPage defaultTab="billings" />} />
+            <Route path="/admin/coupons" element={<AdminDashboardPage defaultTab="coupons" />} />
+            <Route path="/admin/tickets" element={<AdminDashboardPage defaultTab="tickets" />} />
+          </Route>
+
+          {/* Authenticated User Dashboard Routes */}
           <Route element={<DashboardLayout />}>
             <Route path="/dashboard" element={<DashboardPage />} />
             <Route path="/opportunities" element={<OpportunitiesPage />} />
@@ -67,10 +77,6 @@ export default function App() {
             <Route path="/notifications" element={<NotificationsPage />} />
             <Route path="/assistant" element={<AssistantPage />} />
             <Route path="/pricing" element={<PricingPage />} />
-            <Route path="/admin" element={<AdminDashboardPage defaultTab="overview" />} />
-            <Route path="/admin/users" element={<AdminDashboardPage defaultTab="users" />} />
-            <Route path="/admin/billings" element={<AdminDashboardPage defaultTab="billings" />} />
-            <Route path="/admin/coupons" element={<AdminDashboardPage defaultTab="coupons" />} />
             <Route path="/support" element={<SupportPage />} />
             <Route path="/settings" element={<SettingsPage />} />
           </Route>
