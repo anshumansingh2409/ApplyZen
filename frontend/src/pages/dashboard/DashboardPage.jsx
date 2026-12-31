@@ -11,8 +11,7 @@ import {
   ShieldAlert,
   CheckCircle2,
   ExternalLink,
-  ChevronRight,
-  User
+  ChevronRight
 } from 'lucide-react';
 import { opportunityService } from '../../services/opportunity.service';
 import { applicationService } from '../../services/application.service';
@@ -126,82 +125,93 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-6 sm:space-y-8 max-w-full min-w-0">
-      {/* 1. Complete Your Profile System Banner */}
-      <div className="bg-gradient-to-r from-emerald-50/90 via-teal-50/40 to-emerald-50/20 dark:from-[#06241a] dark:via-[#111827] dark:to-[#111827] dark:bg-[#111827] p-4 sm:p-5 rounded-2xl border border-emerald-200/90 dark:border-emerald-800/40 shadow-xs">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="flex items-start gap-3.5 min-w-0">
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#05603a] to-emerald-600 text-white flex items-center justify-center font-bold text-sm shadow-sm shrink-0">
+      {/* 1. Profile Completion Card */}
+      <div className="bg-white dark:bg-[#111827] px-4 py-3.5 sm:px-5 sm:py-4 rounded-xl border border-gray-200/80 dark:border-gray-800 shadow-2xs">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
+          <div className="flex items-start sm:items-center gap-3.5 min-w-0 flex-1">
+            <div className="w-10 h-10 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200/70 dark:border-emerald-800/60 text-[#05603a] dark:text-emerald-400 flex items-center justify-center shrink-0">
               {profileStats.percentage === 100 ? (
-                <CheckCircle2 className="w-6 h-6 text-white" />
+                <CheckCircle2 className="w-5 h-5" />
               ) : (
-                <span className="text-xs font-black">{profileStats.percentage}%</span>
+                <span className="text-xs font-bold">{profileStats.percentage}%</span>
               )}
             </div>
 
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2 flex-wrap">
-                <h3 className="text-sm sm:text-base font-bold text-gray-900 dark:text-gray-100">
+                <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100">
                   {profileStats.percentage === 100
-                    ? 'Career Profile 100% Complete!'
-                    : `Complete Your Profile (${profileStats.percentage}%)`}
+                    ? 'Career profile complete'
+                    : 'Complete your career profile'}
                 </h3>
                 {profileStats.percentage === 100 ? (
-                  <span className="text-[10px] font-black uppercase tracking-wider bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 px-2 py-0.5 rounded-full">
-                    Verified for 1-Click Apply
+                  <span className="inline-flex items-center text-[11px] font-medium text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200/60 dark:border-emerald-800/50 px-2 py-0.5 rounded-md">
+                    Verified
                   </span>
                 ) : (
-                  <span className="text-[10px] font-bold bg-amber-100 dark:bg-amber-950/80 text-amber-900 dark:text-amber-300 border border-amber-200/60 dark:border-amber-800/60 px-2 py-0.5 rounded-full">
-                    {profileStats.missingItems.length} steps remaining
+                  <span className="inline-flex items-center text-[11px] font-medium text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border border-amber-200/60 dark:border-amber-800/50 px-2 py-0.5 rounded-md">
+                    {profileStats.missingItems.length} {profileStats.missingItems.length === 1 ? 'step' : 'steps'} left
                   </span>
                 )}
               </div>
 
-              <p className="text-xs text-gray-600 dark:text-gray-300 mt-1">
+              <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
                 {profileStats.percentage === 100
-                  ? 'All essential details are verified. Your job applications will auto-fill with zero errors.'
-                  : 'Complete your profile to unlock verified 1-click Google Form auto-fills and higher resume match scores.'}
+                  ? 'Your details are saved and ready for accurate application auto-fill.'
+                  : 'Add the remaining details to enable accurate auto-fill and better match scores.'}
               </p>
 
-              {/* Progress Track */}
-              <div className="w-full max-w-md h-2 bg-gray-200/80 dark:bg-gray-800 rounded-full overflow-hidden mt-2.5">
-                <div
-                  className="h-full bg-gradient-to-r from-emerald-500 to-[#05603a] rounded-full transition-all duration-700"
-                  style={{ width: `${profileStats.percentage}%` }}
-                />
-              </div>
+              {/* Progress Track (only shown while incomplete) */}
+              {profileStats.percentage < 100 && (
+                <>
+                  <div className="flex items-center gap-2.5 mt-2.5 max-w-sm">
+                    <div className="flex-1 h-1.5 bg-gray-100 dark:bg-gray-800 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-[#05603a] dark:bg-emerald-500 rounded-full transition-all duration-500"
+                        style={{ width: `${profileStats.percentage}%` }}
+                      />
+                    </div>
+                    <span className="text-[11px] font-medium text-gray-500 dark:text-gray-400 tabular-nums shrink-0">
+                      {profileStats.percentage}%
+                    </span>
+                  </div>
 
-              {/* Missing Items Chips */}
-              {profileStats.missingItems.length > 0 && (
-                <div className="flex items-center gap-1.5 flex-wrap mt-2.5">
-                  <span className="text-[11px] font-semibold text-gray-500 dark:text-gray-400 mr-1">Missing:</span>
-                  {profileStats.missingItems.slice(0, 3).map((item) => (
-                    <Link
-                      key={item.id}
-                      to={`/career-profile?tab=${item.id}`}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#05603a] dark:text-emerald-300 bg-white dark:bg-gray-800 border border-emerald-200/90 dark:border-emerald-700/60 hover:bg-emerald-50 dark:hover:bg-gray-700 px-2 py-0.5 rounded-lg transition-colors shadow-2xs"
-                    >
-                      <span>+ {item.label}</span>
-                    </Link>
-                  ))}
-                  {profileStats.missingItems.length > 3 && (
-                    <Link
-                      to="/career-profile"
-                      className="text-[11px] font-bold text-emerald-800 dark:text-emerald-400 hover:underline"
-                    >
-                      +{profileStats.missingItems.length - 3} more
-                    </Link>
+                  {profileStats.missingItems.length > 0 && (
+                    <div className="flex items-center gap-1.5 flex-wrap mt-2.5">
+                      <span className="text-[11px] text-gray-500 dark:text-gray-400 mr-0.5">Missing:</span>
+                      {profileStats.missingItems.slice(0, 3).map((item) => (
+                        <Link
+                          key={item.id}
+                          to={`/career-profile?tab=${item.id}`}
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-gray-700 dark:text-gray-300 bg-gray-50 dark:bg-gray-800/80 border border-gray-200 dark:border-gray-700 hover:border-emerald-300 dark:hover:border-emerald-700 hover:text-[#05603a] dark:hover:text-emerald-300 px-2 py-0.5 rounded-md transition-colors"
+                        >
+                          <span>+ {item.label}</span>
+                        </Link>
+                      ))}
+                      {profileStats.missingItems.length > 3 && (
+                        <Link
+                          to="/career-profile"
+                          className="text-[11px] font-medium text-[#05603a] dark:text-emerald-400 hover:underline"
+                        >
+                          +{profileStats.missingItems.length - 3} more
+                        </Link>
+                      )}
+                    </div>
                   )}
-                </div>
+                </>
               )}
             </div>
           </div>
 
-          <div className="shrink-0 flex items-center gap-2 self-start md:self-center">
+          <div className="shrink-0 flex items-center self-start sm:self-center">
             <Link
               to="/career-profile"
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#05603a] hover:bg-[#034a27] text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
+              className={
+                profileStats.percentage === 100
+                  ? 'inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white hover:bg-gray-50 dark:bg-gray-800 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200 border border-gray-200 dark:border-gray-700 text-xs font-medium transition-colors'
+                  : 'inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#05603a] hover:bg-[#034a27] text-white text-xs font-medium shadow-2xs transition-colors'
+              }
             >
-              <User className="w-3.5 h-3.5" />
               <span>{profileStats.percentage === 100 ? 'View Profile' : 'Complete Profile'}</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </Link>
@@ -369,7 +379,7 @@ export default function DashboardPage() {
             <div className="text-center py-10 sm:py-12 text-gray-400 dark:text-gray-500">
               <Sparkles className="w-8 h-8 text-gray-300 dark:text-gray-600 mx-auto mb-2" />
               <p className="text-sm">No opportunities detected yet.</p>
-              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">Use "Sync Career Emails" in the top bar to ingest samples.</p>
+              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">Use "Sync Emails" in the top bar to ingest samples.</p>
             </div>
           ) : (
             <div className="divide-y divide-gray-100 dark:divide-gray-800">

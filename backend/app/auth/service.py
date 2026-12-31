@@ -13,6 +13,7 @@ import json
 from typing import Optional, Dict, Any, List
 import httpx
 from app.auth.dependencies import is_admin_user
+from app.services.inbox_state import ensure_compass_client_views
 from app.database.repositories.user_repository import user_repo
 from app.database.repositories.career_profile_repository import career_profile_repo
 from app.core.security import hash_password, verify_password, create_access_token
@@ -120,9 +121,13 @@ class AuthService:
         }
         await user_repo.create(new_user)
 
-        # Initialize an empty Career Profile so new users start with no pre-filled details
-        empty_profile = self._build_empty_career_profile(user_id)
-        await career_profile_repo.create(empty_profile)
+        # Initialize an empty Career Profile ONLY for regular clients (not admins)
+        if not is_admin_user(new_user):
+            empty_profile = self._build_empty_career_profile(user_id)
+            await career_profile_repo.create(empty_profile)
+
+        # Create per-client MongoDB Compass view automatically (skipped for admins)
+        await ensure_compass_client_views(user_id, clean_email, user_doc=new_user)
 
         # Send real verification email with OTP and link
         if not is_verified:
@@ -174,6 +179,7 @@ class AuthService:
 
         user_id = user["_id"]
         username = user.get("username") or user.get("email", "").split("@")[0]
+        await ensure_compass_client_views(user_id, user.get("email"), user_doc=user)
         token = create_access_token({
             "sub": user_id,
             "email": user["email"],
@@ -228,6 +234,7 @@ class AuthService:
 
         user_id = user["_id"]
         username = user.get("username") or user["email"].split("@")[0]
+        await ensure_compass_client_views(user_id, user.get("email"), user_doc=user)
         access_tok = create_access_token({
             "sub": user_id,
             "email": user["email"],
@@ -446,9 +453,10 @@ class AuthService:
             await user_repo.create(new_user)
             user = new_user
 
-            # Initialize an empty Career Profile so new OAuth users start with no pre-filled details
-            empty_profile = self._build_empty_career_profile(user_id)
-            await career_profile_repo.create(empty_profile)
+            # Initialize an empty Career Profile ONLY for regular clients (not admins)
+            if not is_admin_user(new_user):
+                empty_profile = self._build_empty_career_profile(user_id)
+                await career_profile_repo.create(empty_profile)
         else:
             # If account existed from previous manual registration, Google validates and verifies it
             if user.get("is_verified") is False:
@@ -479,6 +487,7 @@ class AuthService:
             "subscription_status": user.get("subscription_status"),
             "subscription_expires_at": user.get("subscription_expires_at")
         }
+        await ensure_compass_client_views(user_id, user.get("email"), user_doc=user)
         return {"access_token": token_jwt, "token_type": "bearer", "user": user_info}
 
     async def microsoft_auth(
@@ -608,9 +617,10 @@ class AuthService:
             await user_repo.create(new_user)
             user = new_user
 
-            # Initialize an empty Career Profile so new OAuth users start with no pre-filled details
-            empty_profile = self._build_empty_career_profile(user_id)
-            await career_profile_repo.create(empty_profile)
+            # Initialize an empty Career Profile ONLY for regular clients (not admins)
+            if not is_admin_user(new_user):
+                empty_profile = self._build_empty_career_profile(user_id)
+                await career_profile_repo.create(empty_profile)
         else:
             if user.get("is_verified") is False:
                 await user_repo.update(user["_id"], {
@@ -639,6 +649,7 @@ class AuthService:
             "subscription_status": user.get("subscription_status"),
             "subscription_expires_at": user.get("subscription_expires_at")
         }
+        await ensure_compass_client_views(user_id, user.get("email"), user_doc=user)
         return {"access_token": token_jwt, "token_type": "bearer", "user": user_info}
 
 

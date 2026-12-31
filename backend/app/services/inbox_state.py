@@ -20,6 +20,173 @@ def compass_opportunities_view_name(account_email: str) -> str:
     return f"opportunities_{slug[:80]}"
 
 
+async def _ensure_compass_view(
+    db,
+    view_name: str,
+    view_on: str,
+    pipeline: List[Dict[str, Any]],
+) -> bool:
+    """Safely creates or updates a read-only MongoDB View (never drops/modifies real collections)."""
+    try:
+        existing_names = await db.list_collection_names()
+        if view_name not in existing_names:
+            await db.create_collection(view_name, viewOn=view_on, pipeline=pipeline)
+        else:
+            await db.command({
+                "collMod": view_name,
+                "viewOn": view_on,
+                "pipeline": pipeline,
+            })
+        return True
+    except Exception as exc:
+        from app.core.logging import logger
+        logger.debug(f"Could not ensure Compass view '{view_name}': {exc}")
+        return False
+
+
+_SENSITIVE_USER_FIELDS_PROJECT = {
+    "hashed_password": 0,
+    "verification_token": 0,
+    "verification_otp": 0,
+    "verification_expires_at": 0,
+    "reset_token": 0,
+    "reset_otp": 0,
+    "reset_expires_at": 0,
+    "password_reset_token": 0,
+    "email_verification_token": 0,
+    "email_verification_otp": 0,
+}
+
+_ENSURED_ADMIN_VIEWS: bool = False
+_ENSURED_CLIENT_VIEWS: set = set()
+
+
+async def ensure_compass_admin_views() -> List[str]:
+    """
+    Creates grouped `admin_*` read-only MongoDB Compass views so all admin data
+    sits together alphabetically at the top of Compass with zero duplication.
+    Never exposes plaintext passwords, password hashes, OTPs, or reset tokens.
+    """
+    global _ENSURED_ADMIN_VIEWS
+    if _ENSURED_ADMIN_VIEWS:
+        return []
+    if getattr(db_manager, "is_in_memory", False):
+        return []
+
+    db = get_database()
+    if not hasattr(db, "create_collection") or not hasattr(db, "list_collection_names"):
+        return []
+
+    defs = [
+        ("admin_users", "users", [{"$project": _SENSITIVE_USER_FIELDS_PROJECT}]),
+        ("admin_billings", "payments", [{"$sort": {"created_at": -1}}]),
+        ("admin_payment_orders", "payment_orders", [{"$sort": {"created_at": -1}}]),
+        ("admin_coupons", "coupons", [{"$sort": {"created_at": -1}}]),
+        ("admin_coupon_redemptions", "coupon_redemptions", [{"$sort": {"redeemed_at": -1}}]),
+        ("admin_support_tickets", "support_requests", [{"$sort": {"created_at": -1}}]),
+    ]
+    ensured: List[str] = []
+    for view_name, view_on, pipeline in defs:
+        if await _ensure_compass_view(db, view_name, view_on, pipeline):
+            ensured.append(view_name)
+    _ENSURED_ADMIN_VIEWS = True
+    return ensured
+
+
+async def ensure_compass_client_views(
+    user_id: str,
+    account_email: Optional[str],
+    user_doc: Optional[Dict[str, Any]] = None,
+) -> List[str]:
+    """
+    Creates ONLY ONE read-only MongoDB Compass view per regular CLIENT right under `opportunities`:
+      - opportunities_<email_slug>
+    Admin accounts are strictly EXCLUDED from client Compass views (and any stale
+    `opportunities_<admin_email>` view is safely dropped if it exists as a view).
+    """
+    norm_email = normalize_account_email(account_email)
+    if not user_id or not norm_email:
+        return []
+
+    from app.auth.dependencies import is_admin_user
+    if is_admin_user(user_doc or {"email": norm_email}):
+        await drop_compass_email_view(str(user_id), norm_email)
+        return []
+
+    cache_key = (str(user_id), norm_email)
+    if cache_key in _ENSURED_CLIENT_VIEWS:
+        return []
+    if getattr(db_manager, "is_in_memory", False):
+        return []
+
+    db = get_database()
+    if not hasattr(db, "create_collection") or not hasattr(db, "list_collection_names"):
+        return []
+
+    view_name = compass_opportunities_view_name(norm_email)
+    uid = str(user_id)
+    pipeline = [{"$match": {"user_id": uid}}]
+    ensured: List[str] = []
+    if await _ensure_compass_view(db, view_name, "opportunities", pipeline):
+        ensured.append(view_name)
+    _ENSURED_CLIENT_VIEWS.add(cache_key)
+    return ensured
+
+
+async def cleanup_legacy_client_views() -> List[str]:
+    """
+    Safely drops old redundant `client_*` MongoDB VIEWS (strictly verifies type == 'view',
+    so real collections can never be dropped).
+    """
+    if getattr(db_manager, "is_in_memory", False):
+        return []
+    db = get_database()
+    if not hasattr(db, "list_collections") or not hasattr(db, "drop_collection"):
+        return []
+
+    dropped: List[str] = []
+    try:
+        cursor = await db.list_collections(filter={"type": "view"})
+        views = await cursor.to_list(length=1000)
+        for v in views:
+            name = str(v.get("name") or "")
+            if name.startswith("client_"):
+                await db.drop_collection(name)
+                dropped.append(name)
+    except Exception as exc:
+        from app.core.logging import logger
+        logger.debug(f"Could not clean up legacy client_* views: {exc}")
+    return dropped
+
+
+async def ensure_all_compass_views() -> None:
+    """
+    Called once on startup:
+      1. Drops old redundant `client_*` views (strictly views only).
+      2. Ensures grouped `admin_*` row-wise views.
+      3. Backfills `opportunities_<email>` views for every existing user.
+    """
+    if getattr(db_manager, "is_in_memory", False):
+        return
+    try:
+        from app.auth.dependencies import is_admin_user
+        await cleanup_legacy_client_views()
+        await ensure_compass_admin_views()
+        db = get_database()
+        users = await db.users.find({}, {"_id": 1, "email": 1, "role": 1}).to_list(1000)
+        for u in users:
+            uid = u.get("_id")
+            email = u.get("email")
+            if uid and email:
+                if is_admin_user(u):
+                    await drop_compass_email_view(str(uid), email)
+                else:
+                    await ensure_compass_client_views(str(uid), email, user_doc=u)
+    except Exception as exc:
+        from app.core.logging import logger
+        logger.debug(f"Could not backfill Compass views on startup: {exc}")
+
+
 async def ensure_compass_email_view(user_id: str, account_email: Optional[str]) -> Optional[str]:
     """
     Creates (or refreshes if needed) a read-only MongoDB view per email account so that
@@ -29,6 +196,11 @@ async def ensure_compass_email_view(user_id: str, account_email: Optional[str]) 
     """
     norm_email = normalize_account_email(account_email)
     if not user_id or not norm_email:
+        return None
+
+    from app.auth.dependencies import is_admin_user
+    if is_admin_user({"email": norm_email}):
+        await drop_compass_email_view(str(user_id), norm_email)
         return None
 
     cache_key = (user_id, norm_email)
@@ -54,23 +226,11 @@ async def ensure_compass_email_view(user_id: str, account_email: Optional[str]) 
             }
         }
     ]
-    try:
-        existing_names = await db.list_collection_names()
-        if view_name not in existing_names:
-            await db.create_collection(view_name, viewOn="opportunities", pipeline=pipeline)
-        else:
-            # Update the existing view pipeline only if it is already a view (never drop a real collection)
-            await db.command({
-                "collMod": view_name,
-                "viewOn": "opportunities",
-                "pipeline": pipeline
-            })
+    ok = await _ensure_compass_view(db, view_name, "opportunities", pipeline)
+    if ok:
         _ENSURED_COMPASS_VIEWS.add(cache_key)
         return view_name
-    except Exception as exc:
-        from app.core.logging import logger
-        logger.debug(f"Could not ensure Compass view '{view_name}': {exc}")
-        return None
+    return None
 
 
 async def drop_compass_email_view(user_id: str, account_email: Optional[str]) -> bool:
@@ -86,6 +246,12 @@ async def drop_compass_email_view(user_id: str, account_email: Optional[str]) ->
         return False
     view_name = compass_opportunities_view_name(norm_email)
     try:
+        # Verify target is actually a view before dropping (never drop a real collection)
+        if hasattr(db, "list_collections"):
+            cursor = await db.list_collections(filter={"type": "view", "name": view_name})
+            found = await cursor.to_list(length=5)
+            if not found:
+                return False
         await db.drop_collection(view_name)
         return True
     except Exception:

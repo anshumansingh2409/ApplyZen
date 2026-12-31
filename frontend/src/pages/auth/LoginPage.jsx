@@ -12,7 +12,9 @@ import {
   EyeOff,
   CheckCircle2,
   ChevronLeft,
-  RotateCw
+  RotateCw,
+  ShieldCheck,
+  User
 } from 'lucide-react';
 import GoogleAuthModal from '../../components/auth/GoogleAuthModal';
 import MicrosoftAuthModal from '../../components/auth/MicrosoftAuthModal';
@@ -26,8 +28,13 @@ export default function LoginPage({ defaultMode = 'login' }) {
   const [searchParams] = useSearchParams();
   const initialMode = searchParams.get('mode') || searchParams.get('tab') || defaultMode;
 
-  // View modes: 'login' | 'forgot' | 'reset'
-  const [viewMode, setViewMode] = useState(initialMode === 'forgot' || initialMode === 'reset' ? initialMode : 'login');
+  // View modes: 'login' | 'admin' | 'forgot' | 'reset'
+  const [viewMode, setViewMode] = useState(
+    initialMode === 'forgot' || initialMode === 'reset' || initialMode === 'admin'
+      ? initialMode
+      : 'login'
+  );
+  const isAdminMode = viewMode === 'admin';
 
   // Login form state (keep inputs readOnly until first click/focus so browser doesn't auto-fill on load)
   const [identifier, setIdentifier] = useState('');
@@ -56,16 +63,44 @@ export default function LoginPage({ defaultMode = 'login' }) {
   const [forgotError, setForgotError] = useState('');
   const [resendCooldown, setResendCooldown] = useState(0);
 
-  const { login, setAuthUser, isAuthenticated } = useAuth();
+  const { login, logout, setAuthUser, isAuthenticated, user } = useAuth();
   const navigate = useNavigate();
+
+  // Keep viewMode synced when route switches between /login and /admin/login
+  useEffect(() => {
+    const mode = searchParams.get('mode') || searchParams.get('tab') || defaultMode;
+    if (mode === 'admin' || mode === 'forgot' || mode === 'reset' || mode === 'login') {
+      setViewMode(mode);
+      setError('');
+    }
+  }, [defaultMode, searchParams]);
 
   // Wake up cloud backend immediately & skip login if 6-hour session is still valid
   useEffect(() => {
     authService.warmupServer();
-    if (isAuthenticated) {
-      navigate('/dashboard', { replace: true });
+    if (!isAuthenticated) return;
+    if (isAdminMode) {
+      if (user?.is_admin) {
+        navigate('/admin', { replace: true });
+      }
+      return;
     }
-  }, [isAuthenticated, navigate]);
+    navigate('/dashboard', { replace: true });
+  }, [isAuthenticated, isAdminMode, user?.is_admin, navigate]);
+
+  const handlePostAuthRedirect = (authUser) => {
+    if (isAdminMode) {
+      if (authUser?.is_admin) {
+        navigate('/admin');
+      } else {
+        setError(
+          `Signed in as ${authUser?.email || 'this account'}, which does not have admin privileges. Add this email to ADMIN_EMAILS in backend/.env and restart the backend server.`
+        );
+      }
+      return;
+    }
+    navigate('/dashboard');
+  };
 
   // Handle countdown for resending reset code
   useEffect(() => {
@@ -83,8 +118,8 @@ export default function LoginPage({ defaultMode = 'login' }) {
     setLoading(true);
 
     try {
-      await login(identifier, password);
-      navigate('/dashboard');
+      const res = await login(identifier, password);
+      handlePostAuthRedirect(res?.user);
     } catch (err) {
       const errData = err.response?.data;
       if (errData?.error_code === 'EMAIL_NOT_VERIFIED' || errData?.message?.includes('verify your email')) {
@@ -110,7 +145,7 @@ export default function LoginPage({ defaultMode = 'login' }) {
         if (authResult?.user) {
           setAuthUser(authResult.user);
         }
-        navigate('/dashboard');
+        handlePostAuthRedirect(authResult?.user);
       },
       onError: (errMsg) => {
         setGoogleLoading(false);
@@ -135,7 +170,7 @@ export default function LoginPage({ defaultMode = 'login' }) {
         if (authResult?.user) {
           setAuthUser(authResult.user);
         }
-        navigate('/dashboard');
+        handlePostAuthRedirect(authResult?.user);
       },
       onError: (errMsg) => {
         setMicrosoftLoading(false);
@@ -261,19 +296,68 @@ export default function LoginPage({ defaultMode = 'login' }) {
         </div>
 
         {/* =========================================================================
-            VIEW 1: STANDARD LOGIN
+            VIEW 1: STANDARD LOGIN & ADMIN LOGIN
         ========================================================================= */}
-        {viewMode === 'login' && (
+        {(viewMode === 'login' || viewMode === 'admin') && (
           <div>
             <h1 className="text-3xl font-normal text-[#05603a] tracking-tight font-serif mb-2">
-              Log in to your account
+              {isAdminMode ? 'Admin Sign In' : 'Log in to your account'}
             </h1>
-            <p className="text-sm font-semibold text-gray-900 mb-8">
+            <p className="text-sm font-semibold text-gray-900 mb-5">
               Don't have an account?{' '}
-              <Link to="/signup" className="text-blue-600 hover:underline">
+              <Link to={isAdminMode ? '/signup?role=admin' : '/signup'} className="text-blue-600 hover:underline">
                 Sign Up
               </Link>
             </p>
+
+            {/* 2-Section Role Switcher: User | Admin (right above Continue with Google) */}
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-gray-100 border border-gray-200 mb-5">
+              <button
+                type="button"
+                onClick={() => { setError(''); setViewMode('login'); }}
+                className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                  !isAdminMode
+                    ? 'bg-white text-[#05603a] shadow-xs ring-1 ring-gray-200/80'
+                    : 'text-gray-600 hover:text-gray-900'
+                }`}
+              >
+                <User className="w-3.5 h-3.5" />
+                <span>User</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => { setError(''); setViewMode('admin'); }}
+                className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                  isAdminMode
+                    ? 'bg-[#05603a] text-white shadow-xs'
+                    : 'text-gray-600 hover:text-gray-900'
+                }`}
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>Admin</span>
+              </button>
+            </div>
+
+            {/* Notice if already signed in as non-admin on /admin/login */}
+            {isAdminMode && isAuthenticated && !user?.is_admin && (
+              <div className="mb-5 p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs space-y-2">
+                <p>
+                  You are signed in as <strong>{user?.email}</strong>, which does not have admin access yet.
+                </p>
+                <div className="flex items-center gap-3 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => { logout(); setError(''); }}
+                    className="font-semibold text-[#05603a] hover:underline cursor-pointer"
+                  >
+                    Sign out &amp; switch account
+                  </button>
+                  <Link to="/dashboard" className="text-gray-600 hover:underline">
+                    Go to Dashboard →
+                  </Link>
+                </div>
+              </div>
+            )}
 
             {/* Error Banner */}
             {error && (
@@ -427,7 +511,13 @@ export default function LoginPage({ defaultMode = 'login' }) {
                   disabled={loading}
                   className="w-full py-3.5 px-6 rounded-xl bg-[#05603a] hover:bg-[#034a27] text-white font-semibold text-sm shadow-sm transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
                 >
-                  <span>{loading ? 'Signing In...' : 'Next'}</span>
+                  <span>
+                    {loading
+                      ? 'Signing In...'
+                      : isAdminMode
+                      ? 'Sign In to Admin Panel'
+                      : 'Next'}
+                  </span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
               </div>

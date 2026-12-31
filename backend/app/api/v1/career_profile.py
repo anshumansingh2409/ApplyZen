@@ -52,7 +52,11 @@ async def get_profile(current_user: dict = Depends(get_current_user)):
 @router.put("")
 async def update_profile(payload: CareerProfileSchema, current_user: dict = Depends(get_current_user)):
     user_id = current_user["_id"]
+    user_email = (current_user.get("email") or "").lower().strip()
     data = payload.model_dump(exclude_unset=True)
+    # Always keep the authenticated user's normalized email on their single career_profiles row
+    if user_email:
+        data["email"] = user_email
 
     # Smart name normalization: surname -> last_name, everything before it -> first_name
     if any(k in data for k in ("full_name", "first_name", "last_name")):

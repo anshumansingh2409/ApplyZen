@@ -675,6 +675,11 @@ async def finalize_paid_order(
     discount_paise = int(locked_order.get("discount_paise", 0))
 
     tx_id = cf_payment_id or locked_order.get("cashfree_order_id") or f"AZCF-{uuid.uuid4().hex[:10].upper()}"
+    normalized_email = (
+        (locked_order.get("user_email") or (user_doc or {}).get("email") or "")
+        .strip()
+        .lower()
+    )
     receipt_doc = {
         "_id": str(uuid.uuid4()),
         "transaction_id": tx_id,
@@ -683,7 +688,7 @@ async def finalize_paid_order(
         "cashfree_order_id": locked_order.get("cashfree_order_id"),
         "cf_payment_id": cf_payment_id or None,
         "user_id": user_id,
-        "user_email": locked_order.get("user_email"),
+        "user_email": normalized_email,
         "plan_id": locked_order["plan_id"],
         "plan": locked_order["plan_name"],
         "plan_display_name": locked_order.get("plan_display_name"),

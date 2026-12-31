@@ -24,7 +24,7 @@ import IntegrationsPage from './pages/integrations/IntegrationsPage';
 import NotificationsPage from './pages/notifications/NotificationsPage';
 import AssistantPage from './pages/assistant/AssistantPage';
 import PricingPage from './pages/pricing/PricingPage';
-import AdminCouponsPage from './pages/admin/AdminCouponsPage';
+import AdminDashboardPage from './pages/admin/AdminDashboardPage';
 import SupportPage from './pages/support/SupportPage';
 import SettingsPage from './pages/settings/SettingsPage';
 import PrivacyPolicyPage from './pages/legal/PrivacyPolicyPage';
@@ -44,6 +44,7 @@ export default function App() {
 
           {/* Authentication Routes */}
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/admin/login" element={<LoginPage defaultMode="admin" />} />
           <Route path="/forgot-password" element={<LoginPage defaultMode="forgot" />} />
           <Route path="/signup" element={<SignupPage />} />
           <Route path="/verify-email" element={<VerifyEmailPage />} />
@@ -66,7 +67,10 @@ export default function App() {
             <Route path="/notifications" element={<NotificationsPage />} />
             <Route path="/assistant" element={<AssistantPage />} />
             <Route path="/pricing" element={<PricingPage />} />
-            <Route path="/admin/coupons" element={<AdminCouponsPage />} />
+            <Route path="/admin" element={<AdminDashboardPage defaultTab="overview" />} />
+            <Route path="/admin/users" element={<AdminDashboardPage defaultTab="users" />} />
+            <Route path="/admin/billings" element={<AdminDashboardPage defaultTab="billings" />} />
+            <Route path="/admin/coupons" element={<AdminDashboardPage defaultTab="coupons" />} />
             <Route path="/support" element={<SupportPage />} />
             <Route path="/settings" element={<SettingsPage />} />
           </Route>

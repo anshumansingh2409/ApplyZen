@@ -22,7 +22,6 @@ import {
 } from 'lucide-react';
 import { opportunityService } from '../services/opportunity.service';
 import { profileService } from '../services/assistant.service';
-import { calculateProfileCompletion } from '../utils/profileCompletion';
 import api from '../services/api';
 
 function formatTimeAgo(dateStr) {
@@ -53,7 +52,6 @@ export default function DashboardLayout() {
   const [syncSuccess, setSyncSuccess] = React.useState(false);
 
   const [syncToast, setSyncToast] = useState(null);
-  const [profilePercent, setProfilePercent] = useState(null);
 
   // Integration state
   const [integrationStatus, setIntegrationStatus] = useState({
@@ -172,8 +170,6 @@ export default function DashboardLayout() {
         }
 
         if (profRes) {
-          const stats = calculateProfileCompletion(profRes);
-          setProfilePercent(stats.percentage);
           if (profRes.avatar_url && profRes.avatar_url !== userAvatarRef.current) {
             userAvatarRef.current = profRes.avatar_url;
             updateUser({ avatar_url: profRes.avatar_url });
@@ -243,8 +239,6 @@ export default function DashboardLayout() {
 
     const handleProfileUpdated = (event) => {
       if (event?.detail && typeof event.detail === 'object') {
-        const stats = calculateProfileCompletion(event.detail);
-        setProfilePercent(stats.percentage);
         if (event.detail.avatar_url && event.detail.avatar_url !== userAvatarRef.current) {
           userAvatarRef.current = event.detail.avatar_url;
           updateUser({ avatar_url: event.detail.avatar_url });
@@ -350,29 +344,6 @@ export default function DashboardLayout() {
 
           {/* Right: Actions & User Avatar */}
           <div className="flex items-center gap-2 sm:gap-3 lg:gap-4 shrink-0">
-            {/* Top Profile Completion Bar / Link */}
-            <Link
-              to="/career-profile"
-              className="flex items-center gap-2 px-2.5 sm:px-3 py-1.5 rounded-xl bg-emerald-50/80 hover:bg-emerald-100/90 border border-emerald-200/90 text-[#05603a] transition-all cursor-pointer shadow-2xs group shrink-0"
-              title="Career Profile Completion • Click to view and complete"
-            >
-              <User className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-              <div className="flex flex-col text-left">
-                <div className="flex items-center gap-1.5 leading-none">
-                  <span className="text-[11px] font-bold text-emerald-950">Profile</span>
-                  <span className="text-[10px] font-black text-[#05603a]">
-                    {profilePercent !== null ? `${profilePercent}%` : '—'}
-                  </span>
-                </div>
-                <div className="w-12 sm:w-16 h-1 bg-emerald-200 rounded-full overflow-hidden mt-1">
-                  <div
-                    className="h-full bg-[#05603a] rounded-full transition-all duration-500"
-                    style={{ width: `${profilePercent ?? 0}%` }}
-                  />
-                </div>
-              </div>
-            </Link>
-
             {/* Inbox Integration Status Pills */}
             <div className="hidden sm:flex items-center gap-1 sm:gap-1.5 bg-gray-50 border border-gray-200/80 p-1 sm:p-1.5 rounded-xl text-[11px] font-semibold text-gray-700 shadow-2xs shrink-0">
               <Link
@@ -433,7 +404,7 @@ export default function DashboardLayout() {
             >
               <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
               <span className="hidden sm:inline">
-                {syncSuccess ? 'Synced Successfully!' : syncing ? 'Scanning Inboxes...' : 'Sync Career Emails'}
+                {syncSuccess ? 'Synced Successfully!' : syncing ? 'Scanning Inboxes...' : 'Sync Emails'}
               </span>
             </button>
 

@@ -197,6 +197,7 @@ export default function PricingPage() {
   const [returnVerifyError, setReturnVerifyError] = useState('');
 
   const loadData = useCallback(async () => {
+    setHistory([]);
     try {
       const [plansData, configData, historyData] = await Promise.all([
         subscriptionService.getPlans(),
@@ -205,7 +206,14 @@ export default function PricingPage() {
       ]);
       setPlans(Array.isArray(plansData) ? plansData : []);
       if (configData?.gateway) setGatewayStatus(configData.gateway);
-      setHistory(Array.isArray(historyData) ? historyData : []);
+      const currentEmail = (user?.email || '').trim().toLowerCase();
+      const personalHistory = Array.isArray(historyData)
+        ? historyData.filter((tx) => {
+            const txEmail = (tx.user_email || '').trim().toLowerCase();
+            return (!txEmail || !currentEmail) ? false : txEmail === currentEmail;
+          })
+        : [];
+      setHistory(personalHistory);
       if (user?.subscription_plan) {
         setActivePlan(user.subscription_plan);
       }
@@ -214,7 +222,7 @@ export default function PricingPage() {
     } finally {
       setLoading(false);
     }
-  }, [user]);
+  }, [user?.id, user?.email, user?.subscription_plan]);
 
   useEffect(() => {
     loadData();
@@ -960,197 +968,263 @@ export default function PricingPage() {
   }
 
   /* ===================================================================== */
-  /* PLANS SELECTION VIEW                                                   */
+  /* PLANS SELECTION VIEW (Full-Viewport Fit; Scroll Down for Billing Only) */
   /* ===================================================================== */
-  return (
-    <div className="space-y-10 max-w-6xl mx-auto py-4">
-      <div className="text-center max-w-2xl mx-auto space-y-2.5">
-        <p className="text-xs font-semibold uppercase tracking-widest text-[#05603a]">Pricing &amp; Plans</p>
-        <h2 className="text-3xl sm:text-4xl font-bold text-gray-900 dark:text-white tracking-tight">
-          Simple, transparent pricing
-        </h2>
-        <p className="text-sm text-gray-500 dark:text-gray-400">
-          Choose the plan that fits your job search. Pay easily in INR with Scan &amp; Pay QR, UPI, cards, net banking, or wallets.
-        </p>
+  const scrollToBilling = () => {
+    document.getElementById('billing-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
-        {user?.is_admin && (
-          <div className="pt-2">
+  return (
+    <div className="max-w-6xl mx-auto">
+      {/* SECTION 1: Full-viewport Plans screen (fits completely without scroll on desktop) */}
+      <section className="lg:min-h-[calc(100vh-9rem)] flex flex-col justify-between gap-4 pb-2">
+        {/* Compact Header */}
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pt-0.5">
+          <div className="space-y-1">
+            <p className="text-[11px] font-semibold uppercase tracking-widest text-[#05603a] dark:text-emerald-400">
+              Pricing &amp; Plans
+            </p>
+            <h2 className="text-2xl sm:text-[28px] font-bold text-gray-900 dark:text-white tracking-tight leading-tight">
+              Simple, transparent pricing
+            </h2>
+            <p className="text-xs sm:text-[13px] text-gray-500 dark:text-gray-400">
+              Choose the plan that fits your job search. Pay easily in INR with Scan &amp; Pay QR, UPI, cards, net banking, or wallets.
+            </p>
+          </div>
+
+          {user?.is_admin && (
             <Link
-              to="/admin/coupons"
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-white dark:bg-gray-800 hover:bg-gray-50 border border-gray-200 dark:border-gray-700 text-xs font-medium text-gray-700 dark:text-gray-200 shadow-2xs transition-colors"
+              to="/admin"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 border border-gray-200 dark:border-gray-700 text-xs font-medium text-gray-700 dark:text-gray-200 transition-colors shrink-0 self-start sm:self-auto"
             >
-              <TicketPercent className="w-3.5 h-3.5 text-[#05603a]" />
-              <span>Manage Coupons</span>
+              <ShieldCheck className="w-3.5 h-3.5 text-[#05603a] dark:text-emerald-400" />
+              <span>Admin Panel</span>
               <ChevronRight className="w-3.5 h-3.5 text-gray-400" />
             </Link>
+          )}
+        </div>
+
+        {returnVerifyError && (
+          <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-xs text-amber-800 dark:text-amber-300 flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 text-amber-600" />
+            <span>{returnVerifyError}</span>
           </div>
         )}
-      </div>
 
-      {returnVerifyError && (
-        <div className="max-w-xl mx-auto p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 shrink-0 text-amber-600" />
-          <span>{returnVerifyError}</span>
-        </div>
-      )}
+        {/* 3 Plans Grid — balanced & compact to fit comfortably above the fold */}
+        {loading ? (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 lg:gap-5 flex-1 items-center">
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="h-[360px] rounded-xl bg-gray-100 dark:bg-gray-800 animate-pulse" />
+            ))}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 lg:gap-5 items-stretch my-auto">
+            {plans.map((p) => {
+              const isCurrent =
+                activePlan.toLowerCase() === (p.plan_name || p.name).toLowerCase().split(' ')[0];
+              return (
+                <div
+                  key={p.id}
+                  className={`rounded-xl p-5 flex flex-col justify-between bg-white dark:bg-[#111827] transition-all relative ${
+                    p.popular
+                      ? 'border border-[#05603a] ring-1 ring-[#05603a]/20 shadow-sm'
+                      : 'border border-gray-200 dark:border-gray-800 hover:border-gray-300 dark:hover:border-gray-700'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-sm font-semibold text-gray-900 dark:text-white">{p.name}</h3>
+                      <div className="flex items-center gap-1.5">
+                        {p.popular && (
+                          <span className="px-2 py-0.5 rounded-md bg-[#05603a] text-white text-[10px] font-medium">
+                            Popular
+                          </span>
+                        )}
+                        {isCurrent && (
+                          <span className="px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/60 text-[#05603a] dark:text-emerald-400 border border-emerald-200/70 dark:border-emerald-800/60 text-[10px] font-medium">
+                            Current
+                          </span>
+                        )}
+                      </div>
+                    </div>
 
-      {loading ? (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          {[1, 2, 3].map((i) => (
-            <div key={i} className="h-96 rounded-2xl bg-gray-100 dark:bg-gray-800 animate-pulse" />
-          ))}
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5 sm:gap-7 items-stretch">
-          {plans.map((p) => {
-            const isCurrent =
-              activePlan.toLowerCase() === (p.plan_name || p.name).toLowerCase().split(' ')[0];
-            return (
-              <div
-                key={p.id}
-                className={`rounded-2xl p-6 sm:p-7 flex flex-col justify-between bg-white dark:bg-[#111827] transition-all ${
-                  p.popular
-                    ? 'border-2 border-[#05603a] shadow-lg relative'
-                    : 'border border-gray-200 dark:border-gray-800 shadow-2xs hover:shadow-sm'
-                }`}
-              >
-                {p.popular && (
-                  <span className="absolute -top-3 left-6 px-3 py-0.5 bg-[#05603a] text-white text-[10px] font-bold uppercase tracking-wider rounded-full">
-                    Most Popular
-                  </span>
-                )}
-
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-base font-bold text-gray-900 dark:text-white">{p.name}</h3>
-                    {isCurrent && (
-                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-[#05603a] text-[11px] font-semibold">
-                        Current
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-1.5 leading-relaxed">
-                    {p.description}
-                  </p>
-
-                  <div className="mt-5 mb-6 flex items-baseline gap-1">
-                    <span className="text-3xl sm:text-4xl font-bold text-gray-900 dark:text-white tracking-tight">
-                      {p.price || formatINR(p.price_inr)}
-                    </span>
-                    <span className="text-xs text-gray-500">/ {p.period}</span>
-                  </div>
-
-                  <ul className="space-y-2.5 text-xs text-gray-600 dark:text-gray-300">
-                    {p.features.map((feat, idx) => (
-                      <li key={idx} className="flex items-start gap-2.5">
-                        <Check className="w-4 h-4 text-[#05603a] shrink-0 mt-px" />
-                        <span className="leading-snug">{feat}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                <div className="mt-8 pt-5 border-t border-gray-100 dark:border-gray-800">
-                  {isCurrent && user?.subscription_expires_at && p.price_inr > 0 && (
-                    <p className="text-[11px] text-gray-500 text-center mb-2.5">
-                      Valid until <span className="font-medium text-gray-800 dark:text-gray-200">{formatDate(user.subscription_expires_at)}</span>
+                    <p className="text-[11.5px] text-gray-500 dark:text-gray-400 mt-1 leading-snug min-h-[32px]">
+                      {p.description}
                     </p>
-                  )}
-                  <button
-                    onClick={() => handleOpenCheckout(p)}
-                    disabled={processing || (p.price_inr === 0 && isCurrent)}
-                    className={`w-full py-2.5 rounded-xl text-xs font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
-                      p.popular
-                        ? 'bg-gradient-to-r from-[#05603a] to-[#0a8f58] hover:from-[#044f2f] hover:to-[#077647] text-white shadow-xs'
-                        : 'bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-900 dark:text-white border border-gray-200 dark:border-gray-700'
-                    } disabled:opacity-50 disabled:cursor-not-allowed`}
-                  >
-                    <span>
-                      {p.price_inr === 0
-                        ? isCurrent
-                          ? 'Current plan'
-                          : 'Free forever'
-                        : isCurrent
-                        ? 'Extend plan (+30 days)'
-                        : `Get ${p.name}`}
-                    </span>
-                    {!(p.price_inr === 0 && isCurrent) && <ArrowRight className="w-3.5 h-3.5" />}
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
 
-      {/* Accepted methods strip */}
-      <div className="flex flex-col sm:flex-row items-center justify-center gap-3 text-xs text-gray-500 pt-1">
-        <span className="inline-flex items-center gap-1.5">
-          <Lock className="w-3.5 h-3.5 text-[#05603a]" />
-          Secured by Cashfree Payments
-        </span>
-        <span className="hidden sm:inline text-gray-300">•</span>
-        <div className="flex flex-wrap items-center justify-center gap-2">
-          <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-[11px] font-medium text-gray-700 dark:text-gray-300">
-            <QrCode className="w-3.5 h-3.5 text-[#05603a]" />
-            Scan &amp; Pay
-          </span>
-          {UPI_APPS.slice(0, 5).map((app) => (
-            <span
-              key={app.id}
-              className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-[11px] font-medium text-gray-600 dark:text-gray-300"
-            >
-              <UpiAppLogo id={app.id} className="w-4 h-4" />
-              <span>{app.name}</span>
-            </span>
-          ))}
-        </div>
-      </div>
-
-      {/* Billing History */}
-      {history.length > 0 && (
-        <div className="bg-white dark:bg-[#111827] rounded-2xl border border-gray-200 dark:border-gray-800 overflow-hidden">
-          <div className="px-6 py-4 border-b border-gray-100 dark:border-gray-800 flex items-center gap-2">
-            <Receipt className="w-4 h-4 text-gray-500" />
-            <h3 className="text-sm font-semibold text-gray-900 dark:text-white">Billing history</h3>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-gray-50/80 dark:bg-gray-900/50 text-gray-500 text-[11px] font-medium">
-                <tr>
-                  <th className="px-6 py-3">Date</th>
-                  <th className="px-6 py-3">Plan</th>
-                  <th className="px-6 py-3">Reference</th>
-                  <th className="px-6 py-3">Method</th>
-                  <th className="px-6 py-3 text-right">Amount</th>
-                  <th className="px-6 py-3 text-right">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
-                {history.map((tx) => (
-                  <tr key={tx.id} className="hover:bg-gray-50/50 dark:hover:bg-gray-800/40">
-                    <td className="px-6 py-3.5 text-gray-600 dark:text-gray-400 whitespace-nowrap">{formatDate(tx.created_at)}</td>
-                    <td className="px-6 py-3.5 font-medium text-gray-900 dark:text-white">{tx.plan_display_name || tx.plan}</td>
-                    <td className="px-6 py-3.5 font-mono text-[11px] text-gray-500">{tx.transaction_id}</td>
-                    <td className="px-6 py-3.5 text-gray-600 dark:text-gray-400 capitalize">
-                      {tx.payment_method === 'upi_qr' ? 'Scan & Pay' : tx.payment_method}
-                      {tx.card_last4 ? ` •••• ${tx.card_last4}` : ''}
-                    </td>
-                    <td className="px-6 py-3.5 text-right font-semibold text-gray-900 dark:text-white">
-                      {tx.currency === 'INR' ? formatINR(tx.amount) : `$${tx.amount}`}
-                    </td>
-                    <td className="px-6 py-3.5 text-right">
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700">
-                        Paid
+                    <div className="mt-3.5 pb-3.5 border-b border-gray-100 dark:border-gray-800 flex items-baseline gap-1">
+                      <span className="text-3xl font-bold text-gray-900 dark:text-white tracking-tight tabular-nums">
+                        {p.price || formatINR(p.price_inr)}
                       </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                      <span className="text-xs text-gray-500 dark:text-gray-400">/ {p.period}</span>
+                    </div>
+
+                    <ul className="mt-3.5 space-y-2 text-[11.5px] text-gray-600 dark:text-gray-300">
+                      {p.features.map((feat, idx) => (
+                        <li key={idx} className="flex items-start gap-2">
+                          <Check className="w-3.5 h-3.5 text-[#05603a] dark:text-emerald-400 shrink-0 mt-0.5" />
+                          <span className="leading-snug">{feat}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div className="mt-5 pt-3.5 border-t border-gray-100 dark:border-gray-800">
+                    {isCurrent && user?.subscription_expires_at && p.price_inr > 0 && (
+                      <p className="text-[10.5px] text-gray-500 dark:text-gray-400 text-center mb-2">
+                        Valid until{' '}
+                        <span className="font-medium text-gray-800 dark:text-gray-200">
+                          {formatDate(user.subscription_expires_at)}
+                        </span>
+                      </p>
+                    )}
+                    <button
+                      onClick={() => handleOpenCheckout(p)}
+                      disabled={processing || (p.price_inr === 0 && isCurrent)}
+                      className={`w-full py-2.5 rounded-lg text-xs font-medium transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
+                        p.popular
+                          ? 'bg-[#05603a] hover:bg-[#044f2f] text-white'
+                          : 'bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-900 dark:text-white border border-gray-200 dark:border-gray-700'
+                      } disabled:opacity-50 disabled:cursor-not-allowed`}
+                    >
+                      <span>
+                        {p.price_inr === 0
+                          ? isCurrent
+                            ? 'Current plan'
+                            : 'Free forever'
+                          : isCurrent
+                          ? 'Extend plan (+30 days)'
+                          : `Get ${p.name}`}
+                      </span>
+                      {!(p.price_inr === 0 && isCurrent) && <ArrowRight className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
+        )}
+
+        {/* Compact Footer Strip + Scroll-to-Billing trigger */}
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-2.5 pt-2.5 border-t border-gray-200/70 dark:border-gray-800 text-[11px] text-gray-500 dark:text-gray-400">
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <span className="inline-flex items-center gap-1 font-medium text-gray-600 dark:text-gray-300">
+              <Lock className="w-3 h-3 text-[#05603a] dark:text-emerald-400" />
+              Secured by Cashfree
+            </span>
+            <span className="text-gray-300 dark:text-gray-700">•</span>
+            <span className="inline-flex items-center gap-1">
+              <QrCode className="w-3 h-3 text-[#05603a] dark:text-emerald-400" />
+              Scan &amp; Pay
+            </span>
+            <span className="hidden sm:inline text-gray-300 dark:text-gray-700">•</span>
+            <div className="hidden sm:flex items-center gap-1.5">
+              {UPI_APPS.slice(0, 4).map((app) => (
+                <span key={app.id} title={app.name} className="inline-flex items-center gap-1">
+                  <UpiAppLogo id={app.id} className="w-3.5 h-3.5" />
+                  <span>{app.name}</span>
+                </span>
+              ))}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={scrollToBilling}
+            className="inline-flex items-center gap-1 font-medium text-gray-700 dark:text-gray-300 hover:text-[#05603a] dark:hover:text-emerald-400 transition-colors cursor-pointer shrink-0"
+          >
+            <Receipt className="w-3.5 h-3.5" />
+            <span>Billing history</span>
+            <ChevronDown className="w-3.5 h-3.5" />
+          </button>
         </div>
-      )}
+      </section>
+
+      {/* SECTION 2: ONLY Billing History appears on scroll (strictly personal to logged-in email) */}
+      <section id="billing-section" className="pt-8 pb-10 scroll-mt-24">
+        <div className="bg-white dark:bg-[#111827] rounded-xl border border-gray-200 dark:border-gray-800 overflow-hidden">
+          <div className="px-5 py-4 border-b border-gray-100 dark:border-gray-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 flex items-center justify-center shrink-0">
+                <Receipt className="w-4 h-4 text-gray-600 dark:text-gray-300" />
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-gray-900 dark:text-white">Billing &amp; Invoices</h3>
+                <p className="text-[11px] text-gray-500 dark:text-gray-400">
+                  Personal payment history strictly for{' '}
+                  <span className="font-medium text-gray-700 dark:text-gray-300">
+                    {user?.email || 'your account'}
+                  </span>
+                </p>
+              </div>
+            </div>
+
+            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200/60 dark:border-emerald-800/50 px-2.5 py-1 rounded-md self-start sm:self-auto">
+              <Lock className="w-3 h-3" />
+              <span>Private to your email</span>
+            </span>
+          </div>
+
+          {history.length === 0 ? (
+            <div className="px-6 py-12 text-center space-y-1.5">
+              <Receipt className="w-7 h-7 text-gray-300 dark:text-gray-600 mx-auto" />
+              <p className="text-sm font-medium text-gray-700 dark:text-gray-300">No billing history yet</p>
+              <p className="text-xs text-gray-500 dark:text-gray-400 max-w-md mx-auto">
+                Only payments completed while signed in as{' '}
+                <span className="font-medium text-gray-700 dark:text-gray-300">{user?.email}</span>{' '}
+                will appear here.
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-gray-50/80 dark:bg-gray-900/50 text-gray-500 dark:text-gray-400 text-[11px] font-medium border-b border-gray-100 dark:border-gray-800">
+                  <tr>
+                    <th className="px-5 py-3">Date</th>
+                    <th className="px-5 py-3">Plan</th>
+                    <th className="px-5 py-3">Reference</th>
+                    <th className="px-5 py-3">Method</th>
+                    <th className="px-5 py-3">Coupon</th>
+                    <th className="px-5 py-3 text-right">Amount</th>
+                    <th className="px-5 py-3 text-right">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
+                  {history.map((tx) => (
+                    <tr key={tx.id} className="hover:bg-gray-50/50 dark:hover:bg-gray-800/40">
+                      <td className="px-5 py-3.5 text-gray-600 dark:text-gray-400 whitespace-nowrap">
+                        {formatDate(tx.created_at)}
+                      </td>
+                      <td className="px-5 py-3.5 font-medium text-gray-900 dark:text-white">
+                        {tx.plan_display_name || tx.plan}
+                      </td>
+                      <td className="px-5 py-3.5 font-mono text-[11px] text-gray-500 dark:text-gray-400">
+                        {tx.transaction_id}
+                      </td>
+                      <td className="px-5 py-3.5 text-gray-600 dark:text-gray-400 capitalize">
+                        {tx.payment_method === 'upi_qr' ? 'Scan & Pay' : tx.payment_method}
+                        {tx.card_last4 ? ` •••• ${tx.card_last4}` : ''}
+                      </td>
+                      <td className="px-5 py-3.5 font-mono text-[11px] text-[#05603a] dark:text-emerald-400">
+                        {tx.coupon_code || '—'}
+                      </td>
+                      <td className="px-5 py-3.5 text-right font-semibold text-gray-900 dark:text-white tabular-nums">
+                        {tx.currency === 'INR' ? formatINR(tx.amount) : `$${tx.amount}`}
+                      </td>
+                      <td className="px-5 py-3.5 text-right">
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 border border-emerald-200/60 dark:border-emerald-800/50">
+                          {tx.status === 'PAID_BY_COUPON' ? 'Paid (Coupon)' : 'Paid'}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </section>
     </div>
   );
 }

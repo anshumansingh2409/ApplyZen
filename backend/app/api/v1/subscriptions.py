@@ -87,7 +87,7 @@ async def create_payment_order(
 ):
     plan = get_plan_or_raise(payload.plan_id, require_paid=True)
     user_id = current_user["_id"]
-    user_email = current_user.get("email", "")
+    user_email = (current_user.get("email") or "").strip().lower()
     user_name = current_user.get("full_name", "Applicant")
     user_phone = sanitize_indian_phone(payload.customer_phone or current_user.get("phone"))
 
@@ -244,8 +244,12 @@ async def verify_payment(
     if not order_doc:
         raise NotFoundError("Payment order not found.")
 
-    if order_doc["user_id"] != current_user["_id"]:
+    if str(order_doc.get("user_id")) != str(current_user["_id"]):
         raise PermissionDeniedError("This payment order does not belong to your account.")
+    order_email = str(order_doc.get("user_email") or "").strip().lower()
+    current_email = str(current_user.get("email") or "").strip().lower()
+    if order_email and current_email and order_email != current_email:
+        raise PermissionDeniedError("This payment order belongs to a different email account.")
 
     if order_doc.get("status") == "PAID":
         receipt = await db.payments.find_one({"order_id": order_doc["_id"]})
@@ -362,19 +366,40 @@ async def cashfree_webhook(
     return {"received": True, "type": event_type}
 
 
-# --- User Payment History ---
+# --- User Payment History (Strictly Isolated to Logged-in User + Email) ---
 @sub_router.get("/history")
-async def get_payment_history(current_user: dict = Depends(get_current_user)):
+async def get_payment_history(
+    current_user: dict = Depends(get_current_user),
+):
+    from fastapi.responses import JSONResponse
+
     db = get_database()
+    user_id = str(current_user["_id"])
+    user_email = (current_user.get("email") or "").strip().lower()
+
     records = (
         await db.payments.find({"user_id": current_user["_id"]})
         .sort("created_at", -1)
-        .limit(50)
-        .to_list(50)
+        .limit(100)
+        .to_list(100)
     )
+    filtered = []
     for r in records:
+        rec_uid = str(r.get("user_id") or "")
+        rec_email = str(r.get("user_email") or "").strip().lower()
+        # Strict isolation: must match authenticated user_id AND exact logged-in email
+        if rec_uid != user_id or not user_email or rec_email != user_email:
+            continue
         r["id"] = r["_id"]
-    return records
+        filtered.append(r)
+
+    return JSONResponse(
+        content=filtered,
+        headers={
+            "Cache-Control": "no-store, no-cache, must-revalidate, private",
+            "Pragma": "no-cache",
+        },
+    )
 
 
 # --- Legacy Dummy Endpoints Locked Down ---

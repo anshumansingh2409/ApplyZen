@@ -12,6 +12,7 @@ from app.api.v1.integrations import router as integrations_router
 from app.api.v1.notifications import router as notifications_router
 from app.api.v1.assistant import router as assistant_router
 from app.api.v1.subscriptions import sub_router, support_router
+from app.api.v1.admin import admin_router
 
 api_router = APIRouter(prefix="/api/v1")
 
@@ -25,3 +26,4 @@ api_router.include_router(notifications_router)
 api_router.include_router(assistant_router)
 api_router.include_router(sub_router)
 api_router.include_router(support_router)
+api_router.include_router(admin_router)

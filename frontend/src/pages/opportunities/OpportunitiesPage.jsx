@@ -715,7 +715,7 @@ export default function OpportunitiesPage() {
           <Sparkles className="w-10 h-10 text-gray-300 mx-auto" />
           <h3 className="text-base font-bold text-gray-800">No opportunities match criteria</h3>
           <p className="text-sm text-gray-500 max-w-md mx-auto">
-            Try resetting your search or filters, or click "Sync Career Emails" in the header to import newly detected opportunities.
+            Try resetting your search or filters, or click "Sync Emails" in the header to import newly detected opportunities.
           </p>
           <button
             onClick={() => {

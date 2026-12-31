@@ -39,6 +39,10 @@ async def lifespan(app: FastAPI):
     db = get_database()
     await setup_indexes(db)
     
+    # Ensure grouped Admin & per-client MongoDB Compass Views
+    from app.services.inbox_state import ensure_all_compass_views
+    asyncio.create_task(ensure_all_compass_views())
+    
     # Start Real-time Email Ingestion Worker in background
     worker_task = asyncio.create_task(start_worker())
     # Start Auto-submit countdown monitor in background
